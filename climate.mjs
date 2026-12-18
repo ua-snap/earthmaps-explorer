@@ -33,12 +33,61 @@ export const initial = {
   layers: [], // WMS map layers [{id, style, dims, opacity}], checked by wms.mjs validateLayers()
 }
 
-const MAX_PLACES = 3
+export const MAX_PLACES = 3
 const MAX_SCENARIOS = 3
 const MAX_SPAN_YEARS = 60 // end - start, i.e. at most 61 years inclusive
 const HISTORICAL_END = 2014
 const PROJECTION_START = 2015
 const MISSING = -9999 // EarthMaps fill value
+
+// ---------------------------------------------------------------------------
+// Places: community names, or clicked map points written as "lat,lon"
+// ---------------------------------------------------------------------------
+
+const POINT_PLACE = /^(-?\d{1,2}\.\d{4}),(-?\d{1,3}\.\d{4})$/
+
+/** Alaska, Yukon and the Aleutians across the antimeridian; returns 4-decimal coordinates. */
+export function checkPoint(lat, lon) {
+  const inLon = (lon >= -180 && lon <= -100) || (lon >= 160 && lon <= 180)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < 45 || lat > 85 || !inLon) {
+    throw Error('Choose a point in Alaska or northwestern Canada.')
+  }
+  return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)) }
+}
+
+/** The place string for a map point, e.g. "64.6830,-148.5380". */
+export function pointPlace(lat, lon) {
+  const point = checkPoint(lat, lon)
+  return point.lat.toFixed(4) + ',' + point.lon.toFixed(4)
+}
+
+/** {lat, lon} for a "lat,lon" place string inside the supported region, else null. */
+export function parsePointPlace(place) {
+  const match = POINT_PLACE.exec(String(place))
+  if (!match) return null
+  try {
+    return checkPoint(Number(match[1]), Number(match[2]))
+  } catch {
+    return null
+  }
+}
+
+/** [lat, lon] of a community or point place. */
+export function placeCoords(place, places) {
+  const point = parsePointPlace(place)
+  return point ? [point.lat, point.lon] : places[place]
+}
+
+/** Display name: the community, or "64.683°N 148.538°W" for a point. */
+export function placeLabel(place) {
+  const point = parsePointPlace(place)
+  if (!point) return place
+  const ns = point.lat >= 0 ? 'N' : 'S'
+  const ew = point.lon >= 0 ? 'E' : 'W'
+  return `${Math.abs(point.lat).toFixed(3)}°${ns} ${Math.abs(point.lon).toFixed(3)}°${ew}`
+}
+
+const isKnownPlace = (place, places) => Object.hasOwn(places, place) || parsePointPlace(place) !== null
 
 /** True when `value` is a non-empty array of at most `max` distinct items, all in `allowed`. */
 function isSubsetList(value, allowed, max) {
@@ -62,13 +111,17 @@ export function validate(selection, places) {
   const p = selection
   const valid =
     p &&
-    isSubsetList(p.places, Object.keys(places), MAX_PLACES) &&
+    Array.isArray(p.places) &&
+    p.places.length > 0 &&
+    p.places.length <= MAX_PLACES &&
+    new Set(p.places).size === p.places.length &&
+    p.places.every((place) => isKnownPlace(place, places)) &&
     isSubsetList(p.views, views, views.length) &&
     isSubsetList(p.scenarios, scenarios, MAX_SCENARIOS) &&
     models.includes(p.model) &&
     Object.keys(variables).includes(p.variable)
   if (!valid) {
-    throw Error('Unsupported selection. Try one to three Alaska communities and a CMIP6 temperature series.')
+    throw Error('Unsupported selection. Try one to three Alaska communities or map points and a CMIP6 series.')
   }
 
   const integers = [p.start, p.end, p.month].every(Number.isInteger)
@@ -107,7 +160,7 @@ export function series(raw, p, place, scenario) {
     values.push(complete ? Number(mean.toFixed(2)) : null)
   }
 
-  return { place, scenario, values, label: place + ' · ' + scenario.toUpperCase() }
+  return { place, scenario, values, label: placeLabel(place) + ' · ' + scenario.toUpperCase() }
 }
 
 /** Local identifier for our custom component catalog (not a real URL). */

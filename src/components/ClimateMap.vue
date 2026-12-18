@@ -9,7 +9,7 @@ import { ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
 import L from 'leaflet'
 import alaska from '../../data/alaska.json'
 import places from '../../data/places.json'
-import { variables } from '../../climate.mjs'
+import { variables, placeCoords, placeLabel } from '../../climate.mjs'
 import { palette } from '../constants.js'
 import { crs, basemapLayer } from '../map/alaska.js'
 import { loadCatalog, createWmsLayer, wmsOptions } from '../wms.js'
@@ -19,7 +19,9 @@ import PointPanel from './PointPanel.vue'
 const props = defineProps({
   rows: { type: Array, required: true },
   selection: { type: Object, required: true },
+  busy: Boolean,
 })
+defineEmits(['add-point'])
 // The editable selection's WMS layers ([{id, style, dims, opacity}]), bottom to top.
 const layers = defineModel('layers', { type: Array, default: () => [] })
 
@@ -46,7 +48,7 @@ function markerLabel(place) {
   const values = props.rows
     .filter((row) => row.place === place)
     .map((row) => row.scenario.toUpperCase() + ' · ' + (row.values[year.value - start] ?? '—') + ' ' + unit)
-  return place + ' · ' + values.join(' / ')
+  return placeLabel(place) + ' · ' + values.join(' / ')
 }
 
 function drawMarkers() {
@@ -57,7 +59,13 @@ function drawMarkers() {
     const label = document.createElement('div')
     label.textContent = markerLabel(place) // textContent, never HTML
 
-    L.circleMarker(places[place], { radius: 8, color: 'white', weight: 3, fillColor: color, fillOpacity: 1 })
+    L.circleMarker(placeCoords(place, places), {
+      radius: 8,
+      color: 'white',
+      weight: 3,
+      fillColor: color,
+      fillOpacity: 1,
+    })
       .bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -8] })
       .addTo(markers)
   })
@@ -109,7 +117,7 @@ function dimensionParams(options) {
 
 /** Centre on the communities, at the zoom that fits them plus START_ZOOM_OFFSET. */
 function setStartView() {
-  const bounds = L.latLngBounds(props.selection.places.map((place) => places[place]))
+  const bounds = L.latLngBounds(props.selection.places.map((place) => placeCoords(place, places)))
   const padding = L.point(FIT_PADDING).multiplyBy(2) // getBoundsZoom takes the total of both sides
   const fitZoom = Math.min(map.getBoundsZoom(bounds, false, padding), FIT_MAX_ZOOM)
   map.setView(bounds.getCenter(), Math.max(0, fitZoom + START_ZOOM_OFFSET))
@@ -235,7 +243,14 @@ onBeforeUnmount(() => {
     </div>
 
     <aside class="map-side">
-      <PointPanel :point="point" :selection="selection" :year="year" @close="clearPoint" />
+      <PointPanel
+        :point="point"
+        :selection="selection"
+        :year="year"
+        :busy="busy"
+        @close="clearPoint"
+        @add-point="(lat, lon) => $emit('add-point', lat, lon)"
+      />
       <LayerPanel v-model:layers="layers" :catalog="catalog" :catalog-error="catalogError" :status="layerStatus" />
     </aside>
   </div>

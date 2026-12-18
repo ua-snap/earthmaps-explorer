@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { initial, series, validate, messages } from './climate.mjs'
+import { initial, series, validate, messages, pointPlace, parsePointPlace, placeLabel } from './climate.mjs'
 import { parseCapabilities, validateLayers, promptIndex } from './wms.mjs'
 import { checkPoint, nearestPlace } from './point.mjs'
 
@@ -152,4 +152,21 @@ test('nearest community', () => {
   const places = loadData('places')
   assert.deepEqual(nearestPlace({ lat: 64.84, lon: -147.72 }, places), { name: 'Fairbanks', km: 0 })
   assert.equal(nearestPlace({ lat: 61.3, lon: -149.9 }, places).km < 15, true)
+})
+
+test('map points can be places in the comparison', () => {
+  const places = loadData('places')
+  const point = pointPlace(64.68304, -148.53789)
+  assert.equal(point, '64.6830,-148.5379')
+  assert.deepEqual(parsePointPlace(point), { lat: 64.683, lon: -148.5379 })
+  assert.equal(placeLabel(point), '64.683°N 148.538°W')
+  assert.equal(placeLabel('Fairbanks'), 'Fairbanks')
+
+  const withPoint = validate({ ...initial, places: ['Fairbanks', point] }, places)
+  assert.deepEqual(withPoint.places, ['Fairbanks', point])
+  assert.equal(series({}, initial, point, 'ssp585').label, '64.683°N 148.538°W · SSP585')
+
+  for (const bad of ['64.68,-148.53', '30.0000,-148.0000', '64.6830,-148.5379; drop', '__proto__']) {
+    assert.throws(() => validate({ ...initial, places: [bad] }, places), undefined, bad)
+  }
 })

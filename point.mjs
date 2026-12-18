@@ -10,7 +10,9 @@
 //  - The nearest community from data/places.json.
 
 import proj4 from 'proj4'
-import { series } from './climate.mjs'
+import { series, checkPoint } from './climate.mjs'
+
+export { checkPoint } // re-exported for server.mjs
 import { sources } from './wms.mjs'
 
 const EARTHMAPS_TIMEOUT_MS = 30_000
@@ -23,15 +25,6 @@ proj4.defs(
   '+proj=aea +lat_0=50 +lon_0=-154 +lat_1=55 +lat_2=65 +x_0=0 +y_0=0 +datum=NAD83 +units=m +no_defs',
 )
 proj4.defs('EPSG:3572', '+proj=laea +lat_0=90 +lon_0=-150 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs')
-
-/** Alaska, Yukon and the Aleutians across the antimeridian. */
-export function checkPoint(lat, lon) {
-  const inLon = (lon >= -180 && lon <= -100) || (lon >= 160 && lon <= 180)
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < 45 || lat > 85 || !inLon) {
-    throw Error('Choose a point in Alaska or northwestern Canada.')
-  }
-  return { lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)) }
-}
 
 // ---------------------------------------------------------------------------
 // Small helpers

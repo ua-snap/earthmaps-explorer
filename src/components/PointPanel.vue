@@ -5,19 +5,33 @@
 -->
 <script setup>
 import { computed } from 'vue'
-import { variables } from '../../climate.mjs'
+import { variables, pointPlace, MAX_PLACES } from '../../climate.mjs'
 
 const props = defineProps({
   point: Object, // {lat, lon, loading, error, data} or null
   selection: { type: Object, required: true },
   year: { type: Number, required: true },
+  busy: Boolean, // a new view is loading
 })
-defineEmits(['close'])
+const emit = defineEmits(['close', 'add-point'])
 
 // Scenario colours for the point's own series (distinct from the community palette).
 const POINT_COLORS = ['#6e2ff5', '#a3007d', '#5a4f72']
 const SPARK_WIDTH = 200
 const SPARK_HEIGHT = 44
+
+/** Whether this point can join the comparison, and why not if it can't. */
+const addState = computed(() => {
+  const place = pointPlace(props.point.lat, props.point.lon)
+  if (props.selection.places.includes(place)) return { ok: false, note: 'This point is already in the comparison.' }
+  if (props.selection.places.length >= MAX_PLACES) {
+    return {
+      ok: false,
+      note: `The comparison has ${MAX_PLACES} places. Remove one under “Adjust data and views manually”.`,
+    }
+  }
+  return { ok: true }
+})
 
 const unit = computed(() => variables[props.selection.variable][1])
 const yearIndex = computed(() => props.year - props.selection.start)
@@ -99,6 +113,14 @@ const coords = (p) =>
             From the CMIP6 grid cell containing this point.
             <a :href="point.data.cmip6.url" target="_blank" rel="noreferrer">Source</a>
           </p>
+          <button
+            class="primary add-point"
+            :disabled="busy || !addState.ok"
+            @click="emit('add-point', point.lat, point.lon)"
+          >
+            {{ busy ? 'Adding…' : 'Add this point to the comparison' }}
+          </button>
+          <p v-if="!addState.ok" class="note">{{ addState.note }}</p>
         </template>
 
         <template v-if="point.data.layers.length">

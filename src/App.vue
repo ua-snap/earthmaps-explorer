@@ -6,7 +6,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import places from '../data/places.json'
-import { initial, variables } from '../climate.mjs'
+import { initial, variables, pointPlace, placeCoords, placeLabel, MAX_PLACES } from '../climate.mjs'
 import { unpack } from './a2ui.js'
 import { months, palette, panelTitles, yearsOf } from './constants.js'
 import ManualControls from './components/ManualControls.vue'
@@ -80,10 +80,21 @@ function panelProps(panel) {
   if (panel.name === 'ClimateMap') {
     props.layers = selection.value.layers
     props['onUpdate:layers'] = (layers) => (selection.value.layers = layers)
+    props.busy = busy.value
+    props.onAddPoint = addPoint
   } else {
     props.years = years.value
   }
   return props
+}
+
+/** Add a clicked map point as a place in the comparison and rebuild the view. */
+function addPoint(lat, lon) {
+  const place = pointPlace(lat, lon)
+  const list = selection.value.places
+  if (list.includes(place) || list.length >= MAX_PLACES) return // the button explains why
+  list.push(place)
+  load()
 }
 
 function resetDemo() {
@@ -194,7 +205,7 @@ onMounted(resetDemo)
         <h3>Sources & method</h3>
         <p v-for="(source, i) in surface.sources" :key="i">
           <a :href="source.url" target="_blank" rel="noreferrer">{{ source.source }}</a>
-          · {{ shown.places[i] }} ({{ places[shown.places[i]].join(', ') }})
+          · {{ placeLabel(shown.places[i]) }} ({{ placeCoords(shown.places[i], places).join(', ') }})
         </p>
         <p>
           <a href="https://earthmaps.io/cmip6/">CMIP6 documentation</a> ·

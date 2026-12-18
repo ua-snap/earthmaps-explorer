@@ -15,7 +15,7 @@ import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { resolve, extname } from 'node:path'
-import { initial, validate, series, messages, variables, models, scenarios, views } from './climate.mjs'
+import { initial, validate, series, messages, variables, models, scenarios, views, placeCoords } from './climate.mjs'
 import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } from './wms.mjs'
 import { checkPoint, explorePoint } from './point.mjs'
 
@@ -50,7 +50,8 @@ function systemPrompt(previous, catalog) {
     `For broad queries include all.`,
     `No text outside JSON.`,
     `Use previous state for followups.`,
-    `Use 1-3 exact Alaska community names.`,
+    `Use 1-3 places: exact Alaska community names, or map points written "lat,lon" with 4 decimals (e.g. "64.6830,-148.5380").`,
+    `Keep point places from the previous state unless asked to remove them; use a point when the user gives coordinates.`,
     `Variable codes ${JSON.stringify(variables)}.`,
     `Only one model from ${models}.`,
     `Use Ensemble by default.`,
@@ -143,7 +144,7 @@ async function plan(question, previous, catalog) {
 const dataCache = new Map()
 
 function earthmapsUrl(place, p) {
-  const [lat, lon] = places[place]
+  const [lat, lon] = placeCoords(place, places)
   // Written as "-149.90" so the URL matches the one the bundled Anchorage file came from.
   const lonText = place === 'Anchorage' ? '-149.90' : lon
   return `https://earthmaps.io/cmip6/point/${lat}/${lonText}/${p.start}/${p.end}?vars=${p.variable}`

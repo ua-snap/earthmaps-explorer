@@ -511,6 +511,10 @@ h5 {
 .point-values li > small {
   grid-column: 1 / -1;
 }
+.add-point {
+  width: 100%;
+  margin-top: 0.6rem;
+}
 .point-values .properties {
   font-size: 0.8rem;
   text-align: left;

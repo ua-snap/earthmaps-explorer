@@ -2,14 +2,13 @@
 <script setup>
 import { ref } from 'vue'
 import places from '../../data/places.json'
-import { variables, models, scenarios, views } from '../../climate.mjs'
+import { variables, models, scenarios, views, placeLabel, MAX_PLACES } from '../../climate.mjs'
 import { months, panelTitles } from '../constants.js'
 
 const selection = defineModel('selection', { required: true })
 defineProps({ busy: Boolean })
 const emit = defineEmits(['apply', 'error'])
 
-const MAX_PLACES = 3
 const newPlace = ref('')
 
 function addPlace() {
@@ -57,7 +56,9 @@ function removePlace(name) {
     </div>
 
     <div class="chips">
-      <button v-for="place in selection.places" :key="place" @click="removePlace(place)">{{ place }} ×</button>
+      <button v-for="place in selection.places" :key="place" @click="removePlace(place)">
+        {{ placeLabel(place) }} ×
+      </button>
       <input placeholder="Alaska community" list="places" v-model="newPlace" />
       <datalist id="places">
         <option v-for="(_, name) in places" :key="name" :value="name" />
