@@ -30,6 +30,7 @@ import {
   views,
   placeCoords,
   placeLabel,
+  parsePointPlace,
   BASELINE,
   baselineLabel,
 } from './climate.mjs'
@@ -37,11 +38,13 @@ import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } fr
 import { checkPoint, explorePoint } from './point.mjs'
 import { summaryFacts, summaryText, summarySystemPrompt, summaryPrompt, checkedSummary } from './summary.mjs'
 import { reportSection } from './report.mjs'
+import { placeIndex, resolvePlace } from './places.mjs'
 
 // Resolve data/ and dist/ relative to this file, wherever it is launched from.
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
 
 const places = JSON.parse(readFileSync('data/places.json'))
+const placeSearch = placeIndex(places, JSON.parse(readFileSync('data/place-names.json')))
 const port = Number(process.env.PORT || 4173)
 const origin = 'http://127.0.0.1:' + port
 const preferSavedByDefault = process.env.PREFER_SAVED === '1'
@@ -71,7 +74,8 @@ function systemPrompt(previous, catalog) {
     `For broad queries include all.`,
     `No text outside JSON.`,
     `Use previous state for followups.`,
-    `Use 1-3 places: exact Alaska community names, or map points written "lat,lon" with 4 decimals (e.g. "64.6830,-148.5380").`,
+    `Use 1-3 places: community names in Alaska, the Yukon, the Northwest Territories or northern British Columbia (Canadian ones as "Whitehorse, YT", "Inuvik, NT", "Atlin, BC"), or map points written "lat,lon" with 4 decimals (e.g. "64.6830,-148.5380").`,
+    `For a place that is not a listed community, use its coordinates as a point.`,
     `Keep point places from the previous state unless asked to remove them; use a point when the user gives coordinates.`,
     `Variable codes ${JSON.stringify(variables)}.`,
     `Only one model from ${models}.`,
@@ -237,6 +241,17 @@ async function catalogOrNull() {
   }
 }
 
+/**
+ * The place key Claude meant: names are matched ignoring case, accents and
+ * punctuation, and alternative names count ("Barrow" -> "Utqiaġvik").
+ */
+function knownPlace(place) {
+  if (typeof place !== 'string' || parsePointPlace(place)) return place
+  const key = resolvePlace(placeSearch, place)
+  if (!key) throw Error(`"${place}" is not in the community list. Search for a place, or click the map to use a point.`)
+  return key
+}
+
 /** Validate the generic selection, then its map layers against the catalog. */
 function validateSelection(selection, catalog) {
   const p = validate(selection, places)
@@ -261,6 +276,7 @@ async function answer(body) {
     const proposal = await plan(question, previous, catalog)
     // If Claude leaves out "layers", keep the current ones.
     if (proposal && !proposal.clarify && proposal.layers === undefined) proposal.layers = previous.layers
+    if (Array.isArray(proposal?.places)) proposal.places = proposal.places.map(knownPlace)
     p = validateSelection(proposal, catalog)
   }
 

@@ -318,6 +318,89 @@ summary {
   font-size: 0.9rem;
 }
 
+/* ---- Place search and the place bar ---- */
+.place-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 1rem;
+}
+.place-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.3rem 0.2rem 0.75rem;
+  border-radius: 999px;
+  background: var(--violet-light);
+  color: var(--violet-dark);
+  font-weight: 500;
+}
+.place-chip:not(:has(button)) {
+  padding-right: 0.75rem;
+}
+.place-chip button {
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font-size: 1.1rem;
+  line-height: 1.4;
+}
+.place-chip button:hover:not(:disabled) {
+  background: var(--violet-hover);
+}
+.place-search {
+  position: relative;
+}
+.place-search input {
+  width: 16rem;
+}
+.place-options {
+  position: absolute;
+  z-index: 1100; /* above the Leaflet map */
+  top: calc(100% + 2px);
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: 26rem;
+  margin: 0;
+  padding: 0.25rem 0;
+  list-style: none;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+}
+.place-options li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+}
+.place-options li[aria-selected='true'] {
+  background: var(--violet-light);
+}
+.place-options li[aria-disabled='true'] {
+  cursor: default;
+  color: var(--text-muted);
+}
+.place-options .region,
+.place-options .via {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.place-options .via {
+  font-style: italic;
+}
+.place-options.empty {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
 /* ---- Results: question, headline, stats, panels ---- */
 .asked {
   margin: 2rem 0 0;

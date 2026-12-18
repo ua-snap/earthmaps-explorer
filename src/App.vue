@@ -27,6 +27,7 @@ import TrendChart from './components/TrendChart.vue'
 import ClimateMap from './components/ClimateMap.vue'
 import DataTable from './components/DataTable.vue'
 import PlaceReport from './components/PlaceReport.vue'
+import PlaceSearch from './components/PlaceSearch.vue'
 
 const panelComponents = { TrendChart, ClimateMap, DataTable, PlaceReport }
 
@@ -152,6 +153,12 @@ function addPoint(lat, lon) {
   load()
 }
 
+/** Change the places shown (from the place bar) and rebuild the view. */
+function setPlaces(list) {
+  selection.value.places = list
+  load()
+}
+
 function resetDemo() {
   selection.value = structuredClone(initial)
   load('', true)
@@ -224,7 +231,7 @@ onMounted(resetDemo)
     <p class="status" role="status" v-if="busy">Preparing your climate view…</p>
     <p class="error" role="alert" v-if="error">{{ error }}</p>
 
-    <ManualControls v-model:selection="selection" :busy="busy" @apply="load()" @error="error = $event" />
+    <ManualControls v-model:selection="selection" :busy="busy" @apply="load()" />
 
     <section v-if="surface" class="results">
       <p v-if="asked" class="asked">“{{ asked }}”</p>
@@ -258,6 +265,28 @@ onMounted(resetDemo)
           </div>
           <button class="light" @click="downloadCsv">Download CSV</button>
         </div>
+      </div>
+
+      <div class="place-bar" role="group" aria-label="Places in the comparison">
+        <span v-for="place in shown.places" :key="place" class="place-chip">
+          {{ placeLabel(place) }}
+          <button
+            v-if="shown.places.length > 1"
+            :aria-label="`Remove ${placeLabel(place)}`"
+            :disabled="busy"
+            @click="setPlaces(shown.places.filter((p) => p !== place))"
+          >
+            ×
+          </button>
+        </span>
+        <PlaceSearch
+          v-if="shown.places.length < MAX_PLACES"
+          :exclude="shown.places"
+          :disabled="busy"
+          placeholder="Add a community"
+          @pick="setPlaces([...shown.places, $event])"
+        />
+        <small v-else class="note">Up to {{ MAX_PLACES }} places: remove one to add another.</small>
       </div>
 
       <section v-if="summaryText" class="summary" aria-live="polite">

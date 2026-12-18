@@ -11,6 +11,7 @@ import {
   isExperimental,
 } from './wms.mjs'
 import { checkPoint, nearestPlace } from './point.mjs'
+import { normalizeName, placeIndex, searchPlaces, resolvePlace } from './places.mjs'
 import {
   permafrostSection,
   wildfireSection,
@@ -527,4 +528,53 @@ test('report sections are requested by name, and only known names', async () => 
   for (const name of ['nope', 'toString', '__proto__', undefined]) {
     assert.throws(() => reportSection(name, [64.84, -147.72], 'metric'), /Unknown report section/)
   }
+})
+
+// ---------------------------------------------------------------------------
+// Community search
+// ---------------------------------------------------------------------------
+
+const placeData = loadData('places')
+const placeNames = loadData('place-names')
+const searchIndex = placeIndex(placeData, placeNames)
+
+test('community list: every place has a region, and all lie inside the CMIP6 domain', () => {
+  assert.deepEqual(Object.keys(placeNames).sort(), Object.keys(placeData).sort())
+  for (const [key, [lat, lon]] of Object.entries(placeData)) {
+    assert.ok(lat >= 49.95, key) // CMIP6 point data starts at 49.9476°N
+    assert.doesNotThrow(() => checkPoint(lat, lon), key)
+  }
+  assert.deepEqual(placeData.Fairbanks, [64.84, -147.72]) // the bundled demo responses are for this point
+  assert.ok(placeData['Whitehorse, YT'] && placeData['Inuvik, NT'] && placeData['Atlin, BC'])
+})
+
+test('community search ignores case, accents and punctuation, and knows other names', () => {
+  assert.equal(normalizeName('Łutselkʼe'), 'lutselke')
+  assert.equal(normalizeName('Whitehorse, YT'), 'whitehorse yt')
+  const keys = (text) => searchPlaces(searchIndex, text).map((r) => r.key)
+  assert.equal(keys('fair')[0], 'Fairbanks')
+  assert.equal(keys('utqiagvik')[0], 'Utqiaġvik')
+  assert.deepEqual(searchPlaces(searchIndex, 'barrow')[0], {
+    key: 'Utqiaġvik',
+    name: 'Utqiaġvik',
+    region: 'Alaska',
+    via: 'Barrow',
+  })
+  assert.deepEqual(keys('minto').slice(0, 2), ['Minto', 'Minto, YT']) // same name on both sides of the border
+  assert.ok(keys('whitehorse yt').includes('Whitehorse, YT'))
+  assert.equal(keys('fort').length, 8) // capped
+  assert.deepEqual(keys('   '), [])
+  assert.deepEqual(keys('seattle'), [])
+})
+
+test('place names from Claude resolve to one community, or none', () => {
+  const resolve = (text) => resolvePlace(searchIndex, text)
+  assert.equal(resolve('Fairbanks'), 'Fairbanks')
+  assert.equal(resolve('barrow'), 'Utqiaġvik')
+  assert.equal(resolve('Whitehorse'), 'Whitehorse, YT')
+  assert.equal(resolve('Behchoko'), 'Behchokǫ̀, NT')
+  assert.equal(resolve('minto'), 'Minto') // the Alaska key matches exactly; "Minto, YT" needs its territory
+  assert.equal(resolve('Minto, YT'), 'Minto, YT')
+  assert.equal(resolve('Seattle'), null)
+  assert.equal(resolve(''), null)
 })

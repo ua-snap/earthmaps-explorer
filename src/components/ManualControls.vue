@@ -1,25 +1,16 @@
 <!-- The "Adjust data and views manually" panel. Edits the selection in place. -->
 <script setup>
-import { ref } from 'vue'
-import places from '../../data/places.json'
+import PlaceSearch from './PlaceSearch.vue'
 import { variables, models, scenarios, views, placeLabel, MAX_PLACES } from '../../climate.mjs'
 import { months, panelTitles } from '../constants.js'
 
 const selection = defineModel('selection', { required: true })
 defineProps({ busy: Boolean })
-const emit = defineEmits(['apply', 'error'])
+const emit = defineEmits(['apply'])
 
-const newPlace = ref('')
-
-function addPlace() {
-  const name = newPlace.value
+function addPlace(key) {
   const list = selection.value.places
-  if (Object.hasOwn(places, name) && list.length < MAX_PLACES && !list.includes(name)) {
-    list.push(name)
-    newPlace.value = ''
-  } else {
-    emit('error', 'Choose an exact community name. Maximum three distinct places.')
-  }
+  if (list.length < MAX_PLACES && !list.includes(key)) list.push(key)
 }
 
 function removePlace(name) {
@@ -59,11 +50,12 @@ function removePlace(name) {
       <button v-for="place in selection.places" :key="place" @click="removePlace(place)">
         {{ placeLabel(place) }} ×
       </button>
-      <input placeholder="Alaska community" list="places" v-model="newPlace" />
-      <datalist id="places">
-        <option v-for="(_, name) in places" :key="name" :value="name" />
-      </datalist>
-      <button @click="addPlace">Add</button>
+      <PlaceSearch
+        :exclude="selection.places"
+        :disabled="selection.places.length >= MAX_PLACES"
+        :placeholder="selection.places.length >= MAX_PLACES ? `Up to ${MAX_PLACES} places` : 'Add a community'"
+        @pick="addPlace"
+      />
     </div>
 
     <div class="chips">
