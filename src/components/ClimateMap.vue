@@ -115,6 +115,13 @@ function dimensionParams(options) {
   return Object.fromEntries(Object.entries(options).filter(([key]) => /^(DIM_|TIME$|ELEVATION$)/.test(key)))
 }
 
+/** Fit the view again only if a place is outside it (so a new place is never hidden). */
+function keepPlacesInView() {
+  const view = map.getBounds()
+  const outside = props.selection.places.some((place) => !view.contains(placeCoords(place, places)))
+  if (outside) setStartView()
+}
+
 /** Centre on the communities, at the zoom that fits them plus START_ZOOM_OFFSET. */
 function setStartView() {
   const bounds = L.latLngBounds(props.selection.places.map((place) => placeCoords(place, places)))
@@ -180,6 +187,19 @@ watch(
     pointTimer = setTimeout(() => explorePoint(point.value.lat, point.value.lon), 500)
   },
   { deep: true },
+)
+
+// A new view arrived. The map stays mounted, so zoom, layers and the clicked
+// point survive; refresh what depends on the selection.
+watch(
+  () => [props.selection, props.rows],
+  () => {
+    const { start, end } = props.selection
+    if (year.value < start || year.value > end) year.value = end // keep the year if still in range
+    drawMarkers()
+    keepPlacesInView()
+    if (point.value) explorePoint(point.value.lat, point.value.lon) // variable or scenarios may have changed
+  },
 )
 
 onMounted(() => {

@@ -30,7 +30,6 @@ const error = ref('')
 const selection = ref(structuredClone(initial))
 const surface = ref()
 const wire = ref([]) // raw A2UI messages, shown in the "Inspect" panel
-const revision = ref(0) // bumped per response to remount the panels
 
 /** The selection actually shown (may differ from `selection` while editing). */
 const shown = computed(() => surface.value?.selection || initial)
@@ -64,7 +63,6 @@ async function load(text = '', saved = false) {
     wire.value = data
     // Sync the controls to what was shown. JSON copy: structuredClone rejects reactive proxies.
     selection.value = JSON.parse(JSON.stringify(shown.value))
-    revision.value++
     asked.value = text
     question.value = ''
   } catch (e) {
@@ -194,7 +192,8 @@ onMounted(resetDemo)
         </div>
       </div>
 
-      <div class="panels" :key="revision">
+      <!-- Panels stay mounted between answers (keyed by name), so the map keeps its view. -->
+      <div class="panels">
         <article v-for="panel in surface.panels" :class="panel.name" :key="panel.name">
           <h3>{{ panelTitles[panel.name] }}</h3>
           <component :is="panelComponents[panel.name]" v-bind="panelProps(panel)" />
