@@ -798,6 +798,20 @@ button.icon {
 .report-section > .note {
   display: block;
 }
+.report-loading {
+  min-height: 3rem; /* keeps the page from jumping much when the section arrives */
+  animation: report-pulse 1.4s ease-in-out infinite;
+}
+@keyframes report-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .report-loading {
+    animation: none;
+  }
+}
 
 /* ---- Sources, site footer, Leaflet ---- */
 .sources {

@@ -11,7 +11,15 @@ import {
   isExperimental,
 } from './wms.mjs'
 import { checkPoint, nearestPlace } from './point.mjs'
-import { permafrostSection, wildfireSection, hydrologySection, beetleSection, parseEarthMapsJson } from './report.mjs'
+import {
+  permafrostSection,
+  wildfireSection,
+  hydrologySection,
+  beetleSection,
+  parseEarthMapsJson,
+  reportSection,
+  reportSections,
+} from './report.mjs'
 
 const loadData = (name) => JSON.parse(readFileSync('data/' + name + '.json'))
 
@@ -512,4 +520,11 @@ test('spruce beetle report: consensus across models, ties shown as mixed', () =>
   assert.deepEqual(row, ['RCP 8.5, low snowpack', 'high', 'high (3 of 4 models)', 'mixed (2 high, 2 none)'])
   assert.deepEqual(report.facts[1], ['1988–2017, medium snowpack (Daymet)', 'minimal'])
   assert.ok(beetleSection(null).none)
+})
+
+test('report sections are requested by name, and only known names', async () => {
+  assert.deepEqual(reportSections, ['permafrost', 'wildfire', 'hydrology', 'beetles'])
+  for (const name of ['nope', 'toString', '__proto__', undefined]) {
+    assert.throws(() => reportSection(name, [64.84, -147.72], 'metric'), /Unknown report section/)
+  }
 })

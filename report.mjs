@@ -352,14 +352,18 @@ async function section(urls, build) {
   }
 }
 
-/** Report for one location [lat, lon], in the given unit system. */
-export async function placeReport([lat, lon], units = 'metric') {
-  const at = `${lat}/${lon}`
-  const [permafrost, wildfire, hydrology, beetles] = await Promise.all([
-    section([`${API}/permafrost/point/${at}`], (raw) => permafrostSection(raw, units)),
-    section([`${API}/alfresco/flammability/local/${at}`, `${API}/fire/point/${at}`], wildfireSection),
-    section([`${API}/hydrology/point/${at}`], (raw) => hydrologySection(raw, units)),
-    section([`${API}/beetles/point/${at}`], beetleSection),
-  ])
-  return { permafrost, wildfire, hydrology, beetles }
+// Each section is requested on its own (POST /report with a section name), so
+// the browser can show one as soon as it is ready instead of waiting for the slowest.
+const SECTIONS = {
+  permafrost: (at, units) => section([`${API}/permafrost/point/${at}`], (raw) => permafrostSection(raw, units)),
+  wildfire: (at) => section([`${API}/alfresco/flammability/local/${at}`, `${API}/fire/point/${at}`], wildfireSection),
+  hydrology: (at, units) => section([`${API}/hydrology/point/${at}`], (raw) => hydrologySection(raw, units)),
+  beetles: (at) => section([`${API}/beetles/point/${at}`], beetleSection),
+}
+export const reportSections = Object.keys(SECTIONS)
+
+/** One report section for a location [lat, lon], in the given unit system. */
+export function reportSection(name, [lat, lon], units = 'metric') {
+  if (!Object.hasOwn(SECTIONS, name)) throw Error('Unknown report section')
+  return SECTIONS[name](`${lat}/${lon}`, units)
 }

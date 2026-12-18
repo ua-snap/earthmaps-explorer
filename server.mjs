@@ -3,7 +3,7 @@
 //   POST /ask     question + current selection -> A2UI messages (JSON)
 //   POST /point   clicked lat/lon + selection -> values there (see point.mjs)
 //   POST /summary summary id from /ask -> Claude's checked wording (see summary.mjs)
-//   POST /report  place + units -> permafrost, wildfire, hydrology, beetles (see report.mjs)
+//   POST /report  place + units + section (permafrost, wildfire, hydrology or beetles) -> that section (see report.mjs)
 //   GET  /wms/catalog  WMS layers from SNAP's GeoServer and Rasdaman (see wms.mjs)
 //   GET  /*       static files from dist/
 //
@@ -36,7 +36,7 @@ import {
 import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } from './wms.mjs'
 import { checkPoint, explorePoint } from './point.mjs'
 import { summaryFacts, summaryText, summarySystemPrompt, summaryPrompt, checkedSummary } from './summary.mjs'
-import { placeReport } from './report.mjs'
+import { reportSection } from './report.mjs'
 
 // Resolve data/ and dist/ relative to this file, wherever it is launched from.
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
@@ -373,9 +373,9 @@ async function handleAsk(req, send) {
 /** Place report for one known community or map point, in the chosen units. */
 async function handleReport(req, send) {
   if (!isSameOriginJson(req)) return send({}, 403)
-  const { place, units } = JSON.parse(await readBody(req))
+  const { place, units, section } = JSON.parse(await readBody(req))
   const p = validate({ ...initial, places: [place], units }, places) // checks the place and units
-  return send(await placeReport(placeCoords(p.places[0], places), p.units))
+  return send(await reportSection(section, placeCoords(p.places[0], places), p.units))
 }
 
 /** Values at a clicked map point for the current selection and layers. */
