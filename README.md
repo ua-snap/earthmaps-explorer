@@ -25,12 +25,13 @@ Use the same terminal environment to launch Node. Set CLAUDE_BIN to the absolute
 1. Show the saved July 2030–2050 temperature comparison. Expand “Inspect A2UI messages” and point out the component list and /climate/series binding.
 2. Ask “Compare Fairbanks and Anchorage July air temperature 2030 to 2050 for SSP245 and SSP585 as a chart and table.”
 3. Ask “Keep SSP585 and show a map too.” Move the map year slider. Try “Add the mid-century air freezing index layer.” Layers can also be found with the search box under the map.
-4. Use the CSV button. Ask for a table only and compare the new component tree.
-5. For less network dependency start with PREFER_SAVED=1 node server.mjs. This uses the two saved temperature datasets whenever eligible. Other queries still need the API. Manual controls and Reset demo work without Claude.
+4. Ask “What happens to permafrost and wildfire around Fairbanks?” to get the place report. Switch tabs between places.
+5. Use the CSV button. Ask for a table only and compare the new component tree.
+6. For less network dependency start with PREFER_SAVED=1 node server.mjs. This uses the two saved temperature datasets whenever eligible. Other queries still need the API. Manual controls and Reset demo work without Claude.
 
 ## Architecture and scope
 
-Claude returns a constrained view plan. climate.mjs validates it and compiles it into A2UI 1.0 createSurface, updateDataModel and updateComponents messages. src/a2ui.js validates messages with @a2ui/web_core/v1_0 and binds via its DataModel; src/App.vue renders the custom Column, TrendChart, ClimateMap and DataTable catalog with the Vue components in src/components/. The catalog ID is a local identifier. This is a focused single-surface renderer with local interactions, not a general A2UI client. Downloads and period means are deterministic. Follow-ups use the previous selection, not a chat archive. Unsubmitted manual changes are also part of that selection.
+Claude returns a constrained view plan. climate.mjs validates it and compiles it into A2UI 1.0 createSurface, updateDataModel and updateComponents messages. src/a2ui.js validates messages with @a2ui/web_core/v1_0 and binds via its DataModel; src/App.vue renders the custom Column, TrendChart, ClimateMap, DataTable and PlaceReport catalog with the Vue components in src/components/. The catalog ID is a local identifier. This is a focused single-surface renderer with local interactions, not a general A2UI client. Downloads and period means are deterministic. Follow-ups use the previous selection, not a chat archive. Unsubmitted manual changes are also part of that selection.
 
 The monthly CMIP6 EarthMaps endpoint supports the variables, models and scenarios shown in the controls. Choose up to three communities, three scenarios, one variable and one model over up to 61 years. Month 0 averages the 12 monthly values equally. Annual results omit incomplete years. An annual average of monthly maxima is not the year's extreme. Values are as EarthMaps returns them unless you switch units or change mode (below). Check model availability, scenario membership and missing years before scientific use. Places are a saved Alaska subset keyed by name, with approximate demo points at 64.84,-147.72 and 61.22,-149.90. The demo files contain the actual JSON response data for those points: 2030–2050 tas, downloaded December 17, 2026, and the 1981–2010 tas baseline (data/<place>-1981-2010.json), downloaded December 18, 2026. Live results are cached in memory until eviction or restart. Each source link identifies the request used.
 
@@ -44,9 +45,11 @@ Each view opens with a plain-language summary (summary.mjs). All of its numbers 
 
 The play button next to the map's year slider steps through the selected years, one every 0.8 s, and stops at the end; dragging the slider pauses it. The markers, the clicked-point panel and a dashed line on the chart follow the slider year. WMS time dimensions don't fit the slider: the only GeoServer layer with one is a 2015 monthly climatology. On Zeus, time lives in the styles instead: many layers have sibling styles for different eras (for example historical 1980–2009, mid-century 2040–2069, late-century 2070–2099). The catalog marks a style as an era when it states its years, in its name ("magt1m_2040_2069") or text ("2040-2069"), and another style of the same family does too. The family is the style name without era words. That gives 12 layers. Their layer card has "Match the year slider", on by default: when the slider enters another era's years, the layer switches to that era's style. Between eras it keeps the current one. Choosing a style by hand turns following off for that layer. Styles that name an era without stating its years ("Mid-Century Summer Days") are not switched, rather than guessing their years.
 
+The place report (report.mjs, POST /report) adds four other EarthMaps datasets for each place in the comparison, one tab per place, each with a short computed summary, a table and its source link. Permafrost: extent and ground ice (Jorgenson et al. 2008), top-of-permafrost temperature (Obu et al. 2018), and GIPL 2.0 5-model projections averaged over 2021–2050, 2041–2070 and 2071–2100; depth to permafrost and talik thickness are averaged over the years that still have permafrost (permafrost base above 0) and say how many those are. Wildfire: ALFRESCO's chance of burning in a year, averaged over the point's HUC-12 watershed, with the return interval it implies, plus land cover and recorded fires at the point from /fire. Hydrology: annual precipitation, runoff, evapotranspiration and snowmelt and the year's peak snow water equivalent, each the mean of 10 models' decades; a year with a missing month is left out. Spruce beetles: the climate's protection against outbreaks (high, minimal or none) for low and medium snowpack, as the level most of the 4 models agree on; a tie shows as "mixed". These datasets come from CMIP5 runs, so they use RCP 4.5 and 8.5 and don't follow the variable, scenario, model or years above; only the units switch applies. Reports are fetched only when their tab is shown, are cached in the browser and on the server, and need the network (nothing is bundled for them). A dataset without data at a point (EarthMaps answers 404, or NaN outside a model's domain) says so instead of showing a table.
+
 Clicking the map explores that point (point.mjs, POST /point): the selected variable's yearly CMIP6 series from the EarthMaps point API for the grid cell containing the point, the nearest community, and each active layer's value. GeoServer values come from WMS GetFeatureInfo. Zeus has no GetFeatureInfo, so the server runs the style's own WCPS expression (the one that draws the map) sliced at the point through WCS ProcessCoverages; the 20 Zeus styles without a WCPS expression show no point value. Point values are re-read when layers or styles change. "Add this point to the comparison" adds the clicked point as a place, stored in the selection as a "lat,lon" string with 4 decimals (for example "64.6830,-148.5380") and shown as "64.683°N 148.538°W". Points count toward the three-place limit, and Claude keeps them in follow-ups.
 
-Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). WMS services https://gs.earthmaps.io/geoserver/wms and https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © OpenStreetMap contributors, via SNAP's GeoServer (atlas_mapproxy:alaska_osm).
+Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/, and for the place report https://earthmaps.io/permafrost/ , https://earthmaps.io/alfresco/ , https://earthmaps.io/fire/ , https://earthmaps.io/hydrology/ and https://earthmaps.io/beetles/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). WMS services https://gs.earthmaps.io/geoserver/wms and https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © OpenStreetMap contributors, via SNAP's GeoServer (atlas_mapproxy:alaska_osm).
 
 ## Develop
 
@@ -58,11 +61,12 @@ Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https:
 
 Project layout:
 
-    server.mjs        Local HTTP server: /ask (Claude + EarthMaps), /point, /wms/catalog, static dist/
+    server.mjs        Local HTTP server: /ask (Claude + EarthMaps), /point, /summary, /report, /wms/catalog, static dist/
     climate.mjs       Shared rules: options, validate(), series(), A2UI messages()
     wms.mjs           WMS layer catalog (GeoServer + Rasdaman), era styles and layer validation
     point.mjs         Values at a clicked point (EarthMaps, GetFeatureInfo, WCPS)
     summary.mjs       Plain-language summary: computed facts, template text, checks on Claude's wording
+    report.mjs        Place report: permafrost, wildfire, hydrology and spruce beetle sections
     test.mjs          node:test unit tests
     data/             Places, Alaska outline, bundled EarthMaps responses
     src/main.js       Front-end entry
@@ -72,7 +76,7 @@ Project layout:
     src/wms.js        Loads the catalog in the browser, builds Leaflet WMS layers
     src/eras.js       Picks the era style matching the map's year slider
     src/map/alaska.js EPSG:3338 CRS (Proj4Leaflet) and basemap
-    src/components/   TrendChart, ClimateMap, PointPanel, LayerPanel, DataTable, ManualControls
+    src/components/   TrendChart, ClimateMap, PointPanel, LayerPanel, DataTable, PlaceReport, ManualControls
     src/style.css     Styles
 
 Rebuild after frontend or climate module changes. For details see https://a2ui.org/ and https://code.claude.com/docs/en/cli-reference . The code uses the locally authenticated CLI, not a hosted multiuser API. No production deployment or public authentication is included.

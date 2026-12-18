@@ -11,6 +11,7 @@ import {
   isExperimental,
 } from './wms.mjs'
 import { checkPoint, nearestPlace } from './point.mjs'
+import { permafrostSection, wildfireSection, hydrologySection, beetleSection, parseEarthMapsJson } from './report.mjs'
 
 const loadData = (name) => JSON.parse(readFileSync('data/' + name + '.json'))
 
@@ -49,6 +50,21 @@ test('A2UI layout follows the requested components', () => {
   const [, , layout] = messages({ ...initial, views: ['DataTable'] }, {})
   const root = layout.updateComponents.components[0]
   assert.deepEqual(root.children, ['DataTable'])
+})
+
+test('the place report binds to the list of places, not the series', () => {
+  const [, data, layout] = messages(
+    { ...initial, views: ['TrendChart', 'PlaceReport'] },
+    {
+      series: [],
+      reports: [{ place: 'Fairbanks', label: 'Fairbanks' }],
+    },
+  )
+  const report = layout.updateComponents.components.find((c) => c.component === 'PlaceReport')
+  assert.deepEqual(report.reports, { '@path': '/climate/reports' })
+  assert.equal(data.updateDataModel.value.reports[0].place, 'Fairbanks')
+  const chart = layout.updateComponents.components.find((c) => c.component === 'TrendChart')
+  assert.deepEqual(chart.series, { '@path': '/climate/series' })
 })
 
 // ---------------------------------------------------------------------------
@@ -373,4 +389,127 @@ test('era styles: siblings found from stated years, and the slider year picks on
   assert.equal(pick('ardac_freezing_index_historical_era', 2005), 'ardac_freezing_index_historical_era')
   assert.equal(pick('ardac_freezing_index_historical_era', 2030), null) // between eras: keep the current style
   assert.equal(pick('ardac_indicator_su_midcentury_era', 2045), null) // not an era style
+})
+
+// ---------------------------------------------------------------------------
+// Place reports (small fixtures shaped like the EarthMaps responses)
+// ---------------------------------------------------------------------------
+
+test('permafrost report: years without permafrost show as none, units convert', () => {
+  const gipl = {}
+  for (let year = 2021; year <= 2100; year++) {
+    const thawed = year > 2060 // permafrostbase 0 marks a year without permafrost
+    const layer = {
+      magt1m: year > 2060 ? 2 : -1,
+      permafrosttop: thawed ? 0 : 1,
+      permafrostbase: thawed ? 0 : 20,
+      talikthickness: 0,
+    }
+    gipl[year] = { 'RCP 4.5': layer, 'RCP 8.5': layer }
+  }
+  const raw = { jorg: { pfx: 'Discontinuous', ice: 'Low' }, gipl_1km: { '5ModelAvg': gipl } }
+  const report = permafrostSection(raw, 'metric')
+  assert.match(report.lead, /^Discontinuous permafrost, low ground ice/)
+  assert.match(report.lead, /-1\.0 °C in 2021–2050 and 2\.0 °C in 2071–2100, above freezing/)
+  assert.match(report.lead, /no permafrost here by 2071–2100/)
+  const row = (era) => report.table.rows.find((r) => r[0] === era && r[1] === 'RCP 8.5')
+  assert.equal(row('2021–2050')[3], '1.0 m')
+  assert.equal(row('2041–2070')[3], '1.0 m (20 of 30 years)')
+  assert.equal(row('2071–2100')[3], 'none')
+
+  const us = permafrostSection(raw, 'us')
+  assert.equal(us.table.rows.find((r) => r[0] === '2021–2050')[2], '30.2 °F')
+  assert.equal(us.table.rows.find((r) => r[0] === '2021–2050')[3], '3.3 ft')
+
+  const noProjections = permafrostSection({ jorg: { pfx: 'Continuous', ice: 'High' } }, 'metric')
+  assert.match(noProjections.lead, /projections are not available/)
+  assert.equal(noProjections.table, false)
+  assert.ok(permafrostSection(null, 'metric').none)
+})
+
+test('wildfire report: chance of burning, return interval and recorded fires', () => {
+  const flammability = {
+    huc_id: 190803071306,
+    '1950-1979': { 'MODEL-SPINUP': { historical: 0.004 } },
+    '1980-2008': { 'MODEL-SPINUP': { historical: 0.005 } },
+    '2070-2099': { '5modelAvg': { rcp45: 0.006, rcp85: 0.01 } },
+  }
+  const fire = { hist_fire: { Old: '1990', Newer: '2004' }, lc: { type: 'Evergreen forest' } }
+  const report = wildfireSection(flammability, fire)
+  assert.match(
+    report.lead,
+    /0\.50% \(about once every 200 years\) chance .* in 1980–2008, and 1\.00% \(about once every 100 years\)/,
+  )
+  assert.match(report.lead, /Recorded fires at this point: Old \(1990\), Newer \(2004\)\./)
+  assert.deepEqual(report.facts[0], ['Land cover', 'Evergreen forest'])
+  assert.deepEqual(report.table.rows.at(-1), ['2070–2099', '', '0.60%', '1.00%'])
+
+  const none = wildfireSection({
+    '1980-2008': { 'MODEL-SPINUP': { historical: 0 } },
+    '2070-2099': { '5modelAvg': { rcp85: 0 } },
+  })
+  assert.match(none.lead, /simulates no burning/)
+  assert.ok(wildfireSection(null, null).none)
+
+  // Outside the ALFRESCO domain EarthMaps sends bare NaN, which JSON.parse rejects
+  const glacier = parseEarthMapsJson('{"huc_id":1,"1980-2008":{"MODEL-SPINUP":{"historical":NaN}},"x":[NaN, "NaN"]}')
+  assert.deepEqual(glacier.x, [null, 'NaN'])
+  assert.ok(wildfireSection(glacier, { hist_fire: {} }).none)
+  assert.equal(
+    permafrostSection({ jorg: { pfx: 'Glacial', ice: 'Glacier' } }, 'metric').lead.split('.')[0],
+    'Mapped as glacier (Jorgenson et al',
+  )
+})
+
+test('hydrology report: annual sums and peak snow, skipping incomplete years', () => {
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+  const decades = ['1980-1989', '1990-1999', '2000-2009', '2070-2079', '2080-2089', '2090-2099']
+  const model = (pcp) => {
+    const scenario = {}
+    for (const [i, month] of months.entries()) {
+      scenario[month] = {}
+      for (const decade of decades) {
+        const late = decade >= '2070'
+        scenario[month][decade] = { pcp: String(pcp * (late ? 2 : 1)), swe: String(i === 2 ? 100 : 10) }
+      }
+    }
+    return { rcp45: scenario, rcp85: scenario }
+  }
+  const gaps = model(10)
+  gaps.rcp85.jan['1980-1989'].pcp = 'None' // one missing month drops that year, not the model
+  const report = hydrologySection({ A: model(10), B: gaps }, 'metric') // a partial year would pull 120 mm down
+  assert.match(report.lead, /is 120 mm for 1980–2009 and 240 mm for 2070–2099 under RCP 8\.5/)
+  assert.match(report.lead, /peak snow water equivalent goes from 100 mm to 100 mm/)
+  assert.match(hydrologySection({ A: model(10) }, 'us').lead, /is 4\.7 in for 1980–2009/)
+  assert.ok(hydrologySection(null, 'metric').none)
+})
+
+test('spruce beetle report: consensus across models, ties shown as mixed', () => {
+  const era = (levels) =>
+    Object.fromEntries(
+      levels.map((level, i) => [
+        'M' + i,
+        {
+          rcp45: { low: { 'climate-protection': 'high' }, medium: { 'climate-protection': 'high' } },
+          rcp85: { low: { 'climate-protection': level }, medium: { 'climate-protection': level } },
+        },
+      ]),
+    )
+  const raw = {
+    '1988-2017': {
+      Daymet: { Historical: { low: { 'climate-protection': 'high' }, medium: { 'climate-protection': 'minimal' } } },
+    },
+    '2010-2039': era(['high', 'high', 'high', 'high']),
+    '2040-2069': era(['high', 'high', 'high', 'none']),
+    '2070-2099': era(['high', 'high', 'none', 'none']),
+  }
+  const report = beetleSection(raw)
+  assert.match(
+    report.lead,
+    /is minimal for 1988–2017 \(medium snowpack\)\. By 2070–2099 under RCP 8\.5 it is mixed \(2 high, 2 none\)\./,
+  )
+  const row = report.table.rows.find((r) => r[0] === 'RCP 8.5, low snowpack')
+  assert.deepEqual(row, ['RCP 8.5, low snowpack', 'high', 'high (3 of 4 models)', 'mixed (2 high, 2 none)'])
+  assert.deepEqual(report.facts[1], ['1988–2017, medium snowpack (Daymet)', 'minimal'])
+  assert.ok(beetleSection(null).none)
 })

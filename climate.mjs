@@ -35,7 +35,15 @@ export const models = ['Ensemble', 'GFDL-ESM4', 'MIROC6', 'EC-Earth3-Veg', 'CESM
 export const scenarios = ['historical', 'ssp126', 'ssp245', 'ssp370', 'ssp585']
 
 /** Panel components the renderer knows how to draw. */
-export const views = ['ClimateMap', 'TrendChart', 'DataTable']
+export const views = ['ClimateMap', 'TrendChart', 'DataTable', 'PlaceReport']
+
+/** Each view's data binding in the A2UI data model: [component property, path]. */
+export const viewBindings = {
+  ClimateMap: ['series', '/climate/series'],
+  TrendChart: ['series', '/climate/series'],
+  DataTable: ['series', '/climate/series'],
+  PlaceReport: ['reports', '/climate/reports'], // the places to report on; reports load via POST /report
+}
 
 /** Default selection: the saved July 2030–2050 temperature comparison. */
 export const initial = {
@@ -59,7 +67,15 @@ export const baselineLabel = `${BASELINE.start}–${BASELINE.end}`
 export const unitSystems = ['metric', 'us']
 
 // Metric unit -> [US unit, factor, offset]. The offset applies to absolute values only, not changes.
-const usUnits = { '°C': ['°F', 9 / 5, 32], 'm/s': ['mph', 2.23694, 0], mm: ['in', 1 / 25.4, 0] }
+const usUnits = { '°C': ['°F', 9 / 5, 32], 'm/s': ['mph', 2.23694, 0], mm: ['in', 1 / 25.4, 0], m: ['ft', 3.28084, 0] }
+
+/** A metric value in the chosen unit system: {value, unit}. Changes skip the offset (+32 for °F). */
+export function convertUnits(value, unit, units, change = false) {
+  const conversion = units === 'us' && usUnits[unit]
+  if (!conversion || value === null || value === undefined) return { value, unit }
+  const [usUnit, factor, offset] = conversion
+  return { value: value * factor + (change ? 0 : offset), unit: usUnit }
+}
 
 /** The unit values are shown in, e.g. "°F" (variables without a US unit, like %, keep theirs). */
 export function displayUnit(p) {
@@ -290,7 +306,10 @@ export const catalog = 'https://example.org/earthmaps/catalog/v1'
 export function messages(p, data) {
   const surfaceId = 'earthmaps'
   const version = '1.0'
-  const panels = p.views.map((component) => ({ id: component, component, series: { '@path': '/climate/series' } }))
+  const panels = p.views.map((component) => {
+    const [property, path] = viewBindings[component]
+    return { id: component, component, [property]: { '@path': path } }
+  })
 
   return [
     { version, createSurface: { surfaceId, catalogId: catalog } },

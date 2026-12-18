@@ -26,8 +26,9 @@ import ManualControls from './components/ManualControls.vue'
 import TrendChart from './components/TrendChart.vue'
 import ClimateMap from './components/ClimateMap.vue'
 import DataTable from './components/DataTable.vue'
+import PlaceReport from './components/PlaceReport.vue'
 
-const panelComponents = { TrendChart, ClimateMap, DataTable }
+const panelComponents = { TrendChart, ClimateMap, DataTable, PlaceReport }
 
 const suggestions = [
   'Compare July temperatures in Fairbanks and Juneau',

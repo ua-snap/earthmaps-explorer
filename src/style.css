@@ -732,6 +732,73 @@ button.icon {
   color: var(--text-muted);
 }
 
+/* ---- Place report ---- */
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  border-bottom: 2px solid var(--border-soft);
+}
+.report-tabs button {
+  margin-bottom: -2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-weight: 500;
+}
+.report-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--violet);
+  color: var(--violet-dark);
+}
+.report-section {
+  padding: 1.25rem 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+.report-section h4 {
+  margin: 0 0 0.4rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--slate);
+}
+.report-section .lead {
+  max-width: 75ch;
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+  font-weight: 300;
+  line-height: 1.6;
+}
+.report-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  margin: 0 0 0.75rem;
+}
+.report-facts dt {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.report-facts dd {
+  margin: 0;
+  font-weight: 500;
+}
+.report table {
+  margin-bottom: 0.4rem;
+}
+.report caption {
+  padding-bottom: 0.4rem;
+  font-size: 0.85rem;
+  text-align: left;
+  color: var(--text-muted);
+}
+.report th {
+  position: static;
+}
+.report-section > .note {
+  display: block;
+}
+
 /* ---- Sources, site footer, Leaflet ---- */
 .sources {
   margin-top: 2.5rem;

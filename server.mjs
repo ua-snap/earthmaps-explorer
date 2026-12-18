@@ -3,6 +3,7 @@
 //   POST /ask     question + current selection -> A2UI messages (JSON)
 //   POST /point   clicked lat/lon + selection -> values there (see point.mjs)
 //   POST /summary summary id from /ask -> Claude's checked wording (see summary.mjs)
+//   POST /report  place + units -> permafrost, wildfire, hydrology, beetles (see report.mjs)
 //   GET  /wms/catalog  WMS layers from SNAP's GeoServer and Rasdaman (see wms.mjs)
 //   GET  /*       static files from dist/
 //
@@ -28,12 +29,14 @@ import {
   scenarios,
   views,
   placeCoords,
+  placeLabel,
   BASELINE,
   baselineLabel,
 } from './climate.mjs'
 import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } from './wms.mjs'
 import { checkPoint, explorePoint } from './point.mjs'
 import { summaryFacts, summaryText, summarySystemPrompt, summaryPrompt, checkedSummary } from './summary.mjs'
+import { placeReport } from './report.mjs'
 
 // Resolve data/ and dist/ relative to this file, wherever it is launched from.
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
@@ -64,6 +67,7 @@ function systemPrompt(previous, catalog) {
     `ClimateMap plots selected community values and can show WMS map layers.`,
     `Map layers do not change the community variable or series.`,
     `TrendChart shows years, DataTable raw annual or monthly series.`,
+    `PlaceReport reports permafrost, wildfire, hydrology and spruce beetle data for each place (independent of variable, scenario and years); include it for those topics or when asked for a report.`,
     `For broad queries include all.`,
     `No text outside JSON.`,
     `Use previous state for followups.`,
@@ -282,7 +286,8 @@ async function answer(body) {
 
   const sources = results.map(({ url, source }, i) => ({ url, source, baselineUrl: baselines[i]?.url }))
   const summary = storeSummary(summaryFacts(rows, p), question)
-  return messages(p, { selection: p, series: rows, sources, summary })
+  const reports = p.places.map((place) => ({ place, label: placeLabel(place) })) // PlaceReport loads each via /report
+  return messages(p, { selection: p, series: rows, sources, summary, reports })
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +370,14 @@ async function handleAsk(req, send) {
   }
 }
 
+/** Place report for one known community or map point, in the chosen units. */
+async function handleReport(req, send) {
+  if (!isSameOriginJson(req)) return send({}, 403)
+  const { place, units } = JSON.parse(await readBody(req))
+  const p = validate({ ...initial, places: [place], units }, places) // checks the place and units
+  return send(await placeReport(placeCoords(p.places[0], places), p.units))
+}
+
 /** Values at a clicked map point for the current selection and layers. */
 async function handlePoint(req, send) {
   if (!isSameOriginJson(req)) return send({}, 403)
@@ -404,6 +417,7 @@ http
       if (req.method === 'POST' && url.pathname === '/ask') return await handleAsk(req, send)
       if (req.method === 'POST' && url.pathname === '/point') return await handlePoint(req, send)
       if (req.method === 'POST' && url.pathname === '/summary') return await handleSummary(req, send)
+      if (req.method === 'POST' && url.pathname === '/report') return await handleReport(req, send)
       if (req.method !== 'GET') return send({}, 405)
       if (url.pathname === '/wms/catalog') return send(publicCatalog(await getCatalog()))
       return serveStatic(url.pathname, send)

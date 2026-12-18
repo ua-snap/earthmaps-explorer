@@ -19,6 +19,7 @@ export const panelTitles = {
   TrendChart: 'Yearly comparison',
   ClimateMap: 'Community map',
   DataTable: 'Data by year',
+  PlaceReport: 'Place report',
 }
 
 /** Inclusive list of years for a selection. */
