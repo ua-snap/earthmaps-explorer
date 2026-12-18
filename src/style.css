@@ -325,6 +325,22 @@ summary {
   font-weight: 300;
   color: var(--slate);
 }
+.chart-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+  margin: 0.75rem 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.chart-note label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--text);
+  white-space: nowrap;
+}
 .summary {
   margin: 0 0 1.25rem;
   padding: 1rem 1.25rem;

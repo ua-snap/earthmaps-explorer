@@ -276,3 +276,25 @@ test('summaries: numbers computed in code, Claude wording accepted only with tho
   assert.equal(checkedSummary('**Fairbanks** warms by 1.2 °C.', facts), null) // markdown
   assert.equal(checkedSummary('', facts), null)
 })
+
+test('the Ensemble series carries the range across individual models', () => {
+  const july = (value) => ({ '2030-07': { tas: value } })
+  const raw = {
+    Ensemble: { ssp585: july(15) },
+    A: { ssp585: july(12) },
+    B: { ssp585: july(18.5) },
+    C: { ssp585: july(14) },
+    D: { ssp245: july(30) }, // other scenario only: not part of the SSP585 range
+  }
+  const p = { ...initial, start: 2030, end: 2030, month: 7 }
+
+  assert.deepEqual(series(raw, p, 'Fairbanks', 'ssp585').spread, { models: 3, low: [12], high: [18.5] })
+  // A single chosen model has no range; nor does a scenario with fewer than three models.
+  assert.equal(series(raw, { ...p, model: 'A' }, 'Fairbanks', 'ssp585').spread, undefined)
+  assert.equal(series(raw, p, 'Fairbanks', 'ssp245').spread, undefined)
+
+  // From the saved Fairbanks response: 12 models, and the ensemble stays inside their range.
+  const real = series(loadData('Fairbanks'), initial, 'Fairbanks', 'ssp585')
+  assert.equal(real.spread.models, 12)
+  assert.ok(real.values.every((v, i) => real.spread.low[i] <= v && v <= real.spread.high[i]))
+})

@@ -160,24 +160,57 @@ export function validate(selection, places) {
   return Object.fromEntries(Object.keys(initial).map((key) => [key, p[key] ?? initial[key]]))
 }
 
-/**
- * Reduce a raw EarthMaps response ({model: {scenario: {"YYYY-MM": {var: value}}}})
- * to one value per year for a place and scenario. A year is null unless every
- * month it needs is present. Month 0 averages the twelve months equally.
- */
-export function series(raw, p, place, scenario) {
-  const byMonth = raw[p.model]?.[scenario] || {}
+/** One value per year from one model's {"YYYY-MM": {var: value}}; null unless every needed month is present. */
+function yearlyValues(byMonth = {}, p) {
   const months = p.month ? [p.month] : Array.from({ length: 12 }, (_, i) => i + 1)
   const values = []
-
   for (let year = p.start; year <= p.end; year++) {
     const monthly = months.map((m) => byMonth[year + '-' + String(m).padStart(2, '0')]?.[p.variable])
     const complete = monthly.every((v) => Number.isFinite(v) && v !== MISSING)
     const mean = monthly.reduce((sum, v) => sum + v, 0) / months.length
     values.push(complete ? Number(mean.toFixed(2)) : null)
   }
+  return values
+}
 
-  return { place, scenario, values, label: placeLabel(place) + ' · ' + scenario.toUpperCase() }
+const MIN_SPREAD_MODELS = 3 // fewer models in a year: no range shown for it
+
+/**
+ * Lowest and highest individual-model value per year, from every model in the
+ * response except the Ensemble itself (EarthMaps returns all of them).
+ */
+function modelSpread(raw, p, scenario) {
+  const members = Object.keys(raw)
+    .filter((model) => model !== 'Ensemble')
+    .map((model) => yearlyValues(raw[model]?.[scenario], p))
+    .filter((values) => values.some(Number.isFinite))
+  if (members.length < MIN_SPREAD_MODELS) return null
+
+  const low = []
+  const high = []
+  for (let i = 0; i <= p.end - p.start; i++) {
+    const present = members.map((values) => values[i]).filter(Number.isFinite)
+    low.push(present.length >= MIN_SPREAD_MODELS ? Math.min(...present) : null)
+    high.push(present.length >= MIN_SPREAD_MODELS ? Math.max(...present) : null)
+  }
+  return { models: members.length, low, high }
+}
+
+/**
+ * Reduce a raw EarthMaps response ({model: {scenario: {"YYYY-MM": {var: value}}}})
+ * to one value per year for a place and scenario. A year is null unless every
+ * month it needs is present. Month 0 averages the twelve months equally.
+ * For the Ensemble, `spread` adds the range across the individual models.
+ */
+export function series(raw, p, place, scenario) {
+  const row = {
+    place,
+    scenario,
+    values: yearlyValues(raw[p.model]?.[scenario], p),
+    label: placeLabel(place) + ' · ' + scenario.toUpperCase(),
+  }
+  const spread = p.model === 'Ensemble' ? modelSpread(raw, p, scenario) : null
+  return spread ? { ...row, spread } : row
 }
 
 /** Local identifier for our custom component catalog (not a real URL). */
