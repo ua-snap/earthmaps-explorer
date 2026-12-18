@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { initial, series, validate, messages } from './climate.mjs'
 import { parseCapabilities, validateLayers, promptIndex } from './wms.mjs'
+import { checkPoint, nearestPlace } from './point.mjs'
 
 const loadData = (name) => JSON.parse(readFileSync('data/' + name + '.json'))
 
@@ -129,4 +130,26 @@ test('prompt index lists ids with styles or dimension values', () => {
   assert.equal(lines.length, 3)
   assert.match(lines[0], /^geoserver:fire:lightning \| Monthly lightning \| time: 2015-05-01/)
   assert.match(lines[2], /styles: midcentury \(Mid-Century 2040-2069\); historical/)
+})
+
+// ---------------------------------------------------------------------------
+// Explore a point
+// ---------------------------------------------------------------------------
+
+test('clicked points must be in Alaska or northwestern Canada', () => {
+  assert.deepEqual(checkPoint(64.84123456, -147.72), { lat: 64.8412, lon: -147.72 })
+  assert.deepEqual(checkPoint(52.9, 173.1), { lat: 52.9, lon: 173.1 }) // Attu, west of the antimeridian
+  for (const [lat, lon] of [
+    [30, -147],
+    [64, 0],
+    [NaN, -147],
+  ]) {
+    assert.throws(() => checkPoint(lat, lon))
+  }
+})
+
+test('nearest community', () => {
+  const places = loadData('places')
+  assert.deepEqual(nearestPlace({ lat: 64.84, lon: -147.72 }, places), { name: 'Fairbanks', km: 0 })
+  assert.equal(nearestPlace({ lat: 61.3, lon: -149.9 }, places).km < 15, true)
 })

@@ -14,6 +14,9 @@
   "type": "module",
   "dependencies": {
     "@a2ui/web_core": "^0.18.0",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/lexend": "^5.3.1",
+    "@fontsource/lexend-peta": "^5.3.1",
     "chart.js": "^4.6.3",
     "fast-xml-parser": "^5.12.1",
     "leaflet": "^1.9.4",

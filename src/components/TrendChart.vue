@@ -11,6 +11,10 @@ const props = defineProps({
   years: { type: Array, required: true },
 })
 
+// Canvas text doesn't inherit CSS fonts; match the page's Lexend.
+Chart.defaults.font.family = 'Lexend, system-ui, sans-serif'
+Chart.defaults.color = '#6b6b6b'
+
 const canvas = ref()
 let chart
 
@@ -36,7 +40,7 @@ onMounted(() => {
         x: { grid: { display: false }, ticks: { maxTicksLimit: 7 } },
         y: {
           title: { display: true, text: variables[props.selection.variable][1] },
-          grid: { color: '#e8eeee' },
+          grid: { color: '#ededed' },
         },
       },
     },

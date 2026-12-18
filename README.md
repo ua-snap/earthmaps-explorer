@@ -36,6 +36,8 @@ The monthly CMIP6 EarthMaps endpoint supports the variables, models and scenario
 
 Map layers come from SNAP's GeoServer (https://gs.earthmaps.io/geoserver/wms) and Rasdaman (https://zeus.snap.uaf.edu/rasdaman/ows). wms.mjs reads both GetCapabilities documents (Rasdaman's is about 140 MB, so the first build takes a few seconds and up to ~0.5 GB of memory), keeps a compact catalog in .cache/wms-catalog.json for a day, and validates each selection's layers (up to four; style, dimensions and opacity). The map uses Alaska Albers (EPSG:3338) with SNAP's alaska_osm basemap, because Rasdaman renders EPSG:3857 transposed. On Rasdaman, a named style is a preset that fixes the slice (era, model, scenario) and colour table, and dimension parameters are ignored; layers without a style render raw near-black values and are left out of the catalog, which also removes the daily cmip6_downscaled layers. Rasdaman legends are drawn from each style's colour table; GeoServer legends use GetLegendGraphic. The community point symbols are EarthMaps series and work separately from the layers.
 
+Clicking the map explores that point (point.mjs, POST /point): the selected variable's yearly CMIP6 series from the EarthMaps point API for the grid cell containing the point, the nearest community, and each active layer's value. GeoServer values come from WMS GetFeatureInfo. Zeus has no GetFeatureInfo, so the server runs the style's own WCPS expression (the one that draws the map) sliced at the point through WCS ProcessCoverages; the 20 Zeus styles without a WCPS expression show no point value. Point values are re-read when layers or styles change.
+
 Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). WMS services https://gs.earthmaps.io/geoserver/wms and https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © OpenStreetMap contributors, via SNAP's GeoServer (atlas_mapproxy:alaska_osm).
 
 ## Develop
@@ -48,9 +50,10 @@ Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https:
 
 Project layout:
 
-    server.mjs        Local HTTP server: /ask (Claude + EarthMaps), /wms/catalog, static dist/
+    server.mjs        Local HTTP server: /ask (Claude + EarthMaps), /point, /wms/catalog, static dist/
     climate.mjs       Shared rules: options, validate(), series(), A2UI messages()
     wms.mjs           WMS layer catalog (GeoServer + Rasdaman) and layer validation
+    point.mjs         Values at a clicked point (EarthMaps, GetFeatureInfo, WCPS)
     test.mjs          node:test unit tests
     data/             Places, Alaska outline, bundled EarthMaps responses
     src/main.js       Front-end entry
@@ -59,7 +62,7 @@ Project layout:
     src/constants.js  Month names, palette, panel titles
     src/wms.js        Loads the catalog in the browser, builds Leaflet WMS layers
     src/map/alaska.js EPSG:3338 CRS (Proj4Leaflet) and basemap
-    src/components/   TrendChart, ClimateMap, LayerPanel, DataTable, ManualControls
+    src/components/   TrendChart, ClimateMap, PointPanel, LayerPanel, DataTable, ManualControls
     src/style.css     Styles
 
 Rebuild after frontend or climate module changes. For details see https://a2ui.org/ and https://code.claude.com/docs/en/cli-reference . The code uses the locally authenticated CLI, not a hosted multiuser API. No production deployment or public authentication is included.

@@ -24,6 +24,7 @@ export const MAX_LAYERS = 4
 export const DEFAULT_OPACITY = 0.75
 
 const CACHE_FILE = '.cache/wms-catalog.json'
+const CATALOG_VERSION = 2 // bump when the cached entry format changes
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const FETCH_TIMEOUT_MS = 180_000
 const MAX_DIMENSION_VALUES = 1000
@@ -71,6 +72,11 @@ function colorTableLegend(rawAbstract) {
   }
 }
 
+/** The WCPS expression a rasdaman style renders, used to read values at a point. */
+function wcpsFragment(rawAbstract) {
+  return /<WcpsQueryFragment>([\s\S]*?)<\/WcpsQueryFragment>/.exec(String(text(rawAbstract)))?.[1].trim() || null
+}
+
 function styleEntry(style) {
   return {
     name: text(style.Name),
@@ -78,6 +84,7 @@ function styleEntry(style) {
     description: cleanAbstract(style.Abstract).slice(0, 200),
     legendUrl: style.LegendURL?.OnlineResource?.href || null,
     colorTable: colorTableLegend(style.Abstract),
+    wcps: wcpsFragment(style.Abstract),
   }
 }
 
@@ -115,6 +122,7 @@ export function parseCapabilities(xml, sourceId) {
     // Rasdaman styles fix the slice, so its dimension parameters have no effect.
     const dims = sourceId === 'rasdaman' ? [] : (layer.Dimension || []).map(dimensionEntry).filter(Boolean)
     const title = text(layer.Title)
+    const crs = [layer.CRS].flat().filter(Boolean).map(text)
 
     entries.push({
       id: sourceId + ':' + name,
@@ -122,6 +130,7 @@ export function parseCapabilities(xml, sourceId) {
       name,
       title: title && title !== name ? title : name.replace(/_/g, ' '),
       abstract: cleanAbstract(layer.Abstract).slice(0, 400),
+      crs: crs.filter((code) => code.startsWith('EPSG:')),
       styles,
       dims,
     })
@@ -143,7 +152,8 @@ async function fetchCapabilities(sourceId) {
 function readCache() {
   if (!existsSync(CACHE_FILE)) return null
   try {
-    return JSON.parse(readFileSync(CACHE_FILE, 'utf8'))
+    const catalog = JSON.parse(readFileSync(CACHE_FILE, 'utf8'))
+    return catalog.version === CATALOG_VERSION ? catalog : null
   } catch {
     return null
   }
@@ -169,7 +179,7 @@ async function buildCatalog(previous) {
     }
   })
 
-  const catalog = { fetchedAt: new Date().toISOString(), errors, layers }
+  const catalog = { version: CATALOG_VERSION, fetchedAt: new Date().toISOString(), errors, layers }
   if (!Object.keys(errors).length || !previous) {
     mkdirSync('.cache', { recursive: true })
     writeFileSync(CACHE_FILE, JSON.stringify(catalog))
@@ -200,7 +210,14 @@ export function publicCatalog(catalog) {
     defaultOpacity: DEFAULT_OPACITY,
     fetchedAt: catalog.fetchedAt,
     errors: catalog.errors,
-    layers: catalog.layers,
+    // The browser doesn't need WCPS expressions or CRS lists.
+    layers: catalog.layers.map(({ crs, ...entry }) => ({
+      ...entry,
+      styles: entry.styles.map(({ wcps, ...style }) => ({
+        ...style,
+        pointValues: Boolean(wcps) || entry.source !== 'rasdaman',
+      })),
+    })),
   }
 }
 

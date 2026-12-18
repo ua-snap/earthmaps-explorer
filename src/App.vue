@@ -20,6 +20,7 @@ const suggestions = [
   'Compare July temperatures in Fairbanks and Juneau',
   'Add SSP245 to the chart',
   'Show only a map and table',
+  'Add the mid-century air freezing index map layer',
 ]
 
 const question = ref('')
@@ -109,53 +110,76 @@ onMounted(resetDemo)
 </script>
 
 <template>
-  <header>
-    <div>
-      <b class="brand">◒ EarthMaps <span>Explorer</span></b>
-      <button @click="resetDemo" :disabled="busy">Reset demo</button>
-    </div>
+  <div class="uaf-banner">
+    University of Alaska Fairbanks <span aria-hidden="true">|</span> Scenarios Network for Alaska + Arctic Planning
+  </div>
+
+  <header class="masthead">
+    <nav>
+      <span class="active">Explorer</span>
+      <button class="nav-button" @click="resetDemo" :disabled="busy">Reset demo</button>
+    </nav>
+    <h1>EarthMaps <span>Explorer</span></h1>
+    <p class="tagline">Alaska climate futures <span>in</span> charts, maps, <span>and</span> data</p>
   </header>
+
+  <div class="blurb">
+    <span class="blurb-icon" aria-hidden="true"></span>
+    <p>
+      Ask about Alaska communities, climate variables and emissions scenarios.<br />
+      Explore CMIP6 projections and SNAP map layers in plain language.
+    </p>
+  </div>
 
   <main>
     <section class="intro">
-      <small>ALASKA &nbsp; / &nbsp; CMIP6</small>
-      <h1>Explore Alaska’s climate</h1>
+      <p class="callout">
+        Type a question, or pick an example below. Claude turns it into a chart, map and table built from
+        <a href="https://earthmaps.io/">SNAP EarthMaps</a> data. You can also adjust everything manually.
+      </p>
+
+      <h3>Ask about a place</h3>
       <form class="ask" @submit.prevent="load(question.trim())">
         <input
           required
           maxlength="600"
           aria-label="Ask Claude"
           v-model="question"
-          placeholder="Ask about a place, climate variable or scenario…"
+          placeholder="e.g. Compare Fairbanks and Bethel July temperatures under SSP245 and SSP585"
         />
-        <button class="primary" :disabled="busy || !question.trim()">Ask Claude ↗</button>
+        <button class="primary" :disabled="busy || !question.trim()">Ask Claude</button>
       </form>
       <div class="suggest">
+        <span>Try</span>
         <button v-for="s in suggestions" :key="s" @click="question = s">{{ s }}</button>
       </div>
     </section>
 
-    <p role="status" v-if="busy">Preparing your climate view…</p>
+    <p class="status" role="status" v-if="busy">Preparing your climate view…</p>
     <p class="error" role="alert" v-if="error">{{ error }}</p>
 
     <ManualControls v-model:selection="selection" :busy="busy" @apply="load()" @error="error = $event" />
 
-    <section v-if="surface">
-      <p v-if="asked">“{{ asked }}”</p>
+    <section v-if="surface" class="results">
+      <p v-if="asked" class="asked">“{{ asked }}”</p>
 
       <div class="headline">
         <div>
-          <h2>{{ variables[shown.variable][0] }} · {{ months[shown.month] }}</h2>
-          <div class="note">{{ shown.model }} / {{ shown.start }}–{{ shown.end }} · {{ unit }}</div>
+          <h2>
+            {{ variables[shown.variable][0] }} <span>in {{ months[shown.month] }}</span>
+          </h2>
+          <p class="note">{{ shown.model }} model · {{ shown.start }}–{{ shown.end }} · {{ unit }}</p>
         </div>
-        <button @click="downloadCsv">↓ CSV</button>
+        <button class="light" @click="downloadCsv">Download CSV</button>
       </div>
 
       <div class="stats">
-        <div v-for="(row, i) in summary" :key="row.label">
-          <b :style="{ color: palette[i] }">● {{ row.label }}</b>
-          <strong>{{ row.mean }} {{ unit }}</strong>
-          <small>Period mean · {{ row.count }} of {{ years.length }} years</small>
+        <div v-for="(row, i) in summary" :key="row.label" :style="{ '--series': palette[i] }">
+          <b>{{ row.label }}</b>
+          <strong
+            >{{ row.mean }}<small> {{ unit }}</small></strong
+          >
+          <span>Period mean · {{ row.count }} of {{ years.length }} years</span>
         </div>
       </div>
 
@@ -166,16 +190,15 @@ onMounted(resetDemo)
         </article>
       </div>
 
-      <footer>
-        <strong>Sources & method</strong>
+      <section class="sources">
+        <h3>Sources & method</h3>
         <p v-for="(source, i) in surface.sources" :key="i">
-          <a :href="source.url" target="_blank" rel="noreferrer">{{ source.source }} ↗</a>
+          <a :href="source.url" target="_blank" rel="noreferrer">{{ source.source }}</a>
           · {{ shown.places[i] }} ({{ places[shown.places[i]].join(', ') }})
         </p>
         <p>
-          SNAP / University of Alaska Fairbanks ·
           <a href="https://earthmaps.io/cmip6/">CMIP6 documentation</a> ·
-          <a href="https://earthmaps.io/cmip6_downscaled/">Downscaled raster</a>. Annual values use equally weighted
+          <a href="https://earthmaps.io/cmip6_downscaled/">Downscaled data</a>. Annual values use equally weighted
           months with complete data. Missing values appear as gaps. Period means use available years. Projections are
           model outputs.
         </p>
@@ -183,7 +206,16 @@ onMounted(resetDemo)
           <summary>Inspect A2UI messages</summary>
           <pre>{{ JSON.stringify(wire, null, 2) }}</pre>
         </details>
-      </footer>
+      </section>
     </section>
   </main>
+
+  <footer class="site-footer">
+    <p>
+      Data and map services from the
+      <a href="https://uaf-snap.org/">Scenarios Network for Alaska + Arctic Planning</a>, International Arctic Research
+      Center, University of Alaska Fairbanks.
+    </p>
+    <p>Basemap © OpenStreetMap contributors. CMIP6 data CC BY 4.0 unless otherwise noted.</p>
+  </footer>
 </template>

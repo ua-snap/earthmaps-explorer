@@ -1,6 +1,7 @@
 // Local-only HTTP server for EarthMaps Explorer.
 //
 //   POST /ask     question + current selection -> A2UI messages (JSON)
+//   POST /point   clicked lat/lon + selection -> values there (see point.mjs)
 //   GET  /wms/catalog  WMS layers from SNAP's GeoServer and Rasdaman (see wms.mjs)
 //   GET  /*       static files from dist/
 //
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { resolve, extname } from 'node:path'
 import { initial, validate, series, messages, variables, models, scenarios, views } from './climate.mjs'
 import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } from './wms.mjs'
+import { checkPoint, explorePoint } from './point.mjs'
 
 // Resolve data/ and dist/ relative to this file, wherever it is launched from.
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
@@ -248,6 +250,9 @@ const CONTENT_TYPES = {
   '.css': 'text/css',
   '.html': 'text/html',
   '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
 }
 
 let busy = false // only one /ask at a time; each may spawn a Claude process
@@ -261,9 +266,11 @@ async function readBody(req) {
   return raw
 }
 
+/** Same-origin JSON POSTs only (blocks simple cross-site form posts). */
+const isSameOriginJson = (req) => req.headers.origin === origin && req.headers['content-type'] === 'application/json'
+
 async function handleAsk(req, send) {
-  // Require a same-origin JSON POST (blocks simple cross-site form posts).
-  if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') return send({}, 403)
+  if (!isSameOriginJson(req)) return send({}, 403)
   if (busy) return send({ error: 'One request at a time, please.' }, 429)
 
   busy = true
@@ -272,6 +279,16 @@ async function handleAsk(req, send) {
   } finally {
     busy = false
   }
+}
+
+/** Values at a clicked map point for the current selection and layers. */
+async function handlePoint(req, send) {
+  if (!isSameOriginJson(req)) return send({}, 403)
+  const body = JSON.parse(await readBody(req))
+  const point = checkPoint(Number(body.lat), Number(body.lon))
+  const catalog = await catalogOrNull()
+  const selection = validateSelection(body.selection || initial, catalog)
+  return send(await explorePoint(point, selection, catalog, places))
 }
 
 function serveStatic(pathname, send) {
@@ -301,6 +318,7 @@ http
     try {
       const url = new URL(req.url, origin)
       if (req.method === 'POST' && url.pathname === '/ask') return await handleAsk(req, send)
+      if (req.method === 'POST' && url.pathname === '/point') return await handlePoint(req, send)
       if (req.method !== 'GET') return send({}, 405)
       if (url.pathname === '/wms/catalog') return send(publicCatalog(await getCatalog()))
       return serveStatic(url.pathname, send)

@@ -1,7 +1,8 @@
 <!--
   Leaflet map in Alaska Albers (EPSG:3338): the selected communities with
   their value for one year (chosen with the slider), plus any WMS layers from
-  SNAP's GeoServer and Rasdaman, managed in the LayerPanel below the map.
+  SNAP's GeoServer and Rasdaman. The sidebar holds the PointPanel (values at
+  a clicked point) and the LayerPanel (add and configure WMS layers).
 -->
 <script setup>
 import { ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
@@ -13,6 +14,7 @@ import { palette } from '../constants.js'
 import { crs, basemapLayer } from '../map/alaska.js'
 import { loadCatalog, createWmsLayer, wmsOptions } from '../wms.js'
 import LayerPanel from './LayerPanel.vue'
+import PointPanel from './PointPanel.vue'
 
 const props = defineProps({
   rows: { type: Array, required: true },
@@ -32,8 +34,9 @@ const basemapStatus = ref('')
 const catalog = ref(null)
 const catalogError = ref('')
 const layerStatus = reactive({}) // layer id -> loading/error text
+const point = ref(null) // {lat, lon, loading, error, data} for the clicked point
 
-let map, markers
+let map, markers, resizeObserver, pointMarker
 const drawn = new Map() // layer id -> {leaflet, paramsKey}
 
 /** Tooltip text: "Fairbanks · SSP585 · 16.3 °C / SSP245 · 15.1 °C". */
@@ -112,6 +115,65 @@ function setStartView() {
   map.setView(bounds.getCenter(), Math.max(0, fitZoom + START_ZOOM_OFFSET))
 }
 
+// ---------------------------------------------------------------------------
+// Explore a clicked point (values come from POST /point)
+// ---------------------------------------------------------------------------
+
+let pointRequest = 0 // ignore answers to superseded clicks
+
+/** Longitude in -180..180 (points west of the antimeridian can come back as < -180). */
+const wrapLon = (lon) => ((((lon + 180) % 360) + 360) % 360) - 180
+
+async function explorePoint(lat, lon) {
+  const request = ++pointRequest
+  point.value = { lat, lon, loading: true }
+  try {
+    const response = await fetch('/point', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat, lon, selection: { ...props.selection, layers: layers.value } }),
+    })
+    const data = await response.json()
+    if (request !== pointRequest) return
+    point.value = response.ok ? { lat, lon, data } : { lat, lon, error: data.error || 'Could not read values here.' }
+  } catch {
+    if (request === pointRequest) point.value = { lat, lon, error: 'Could not reach the server.' }
+  }
+}
+
+function onMapClick(event) {
+  const lat = event.latlng.lat
+  const lon = wrapLon(event.latlng.lng)
+  pointMarker?.remove()
+  pointMarker = L.circleMarker(event.latlng, {
+    radius: 7,
+    color: '#6e2ff5',
+    weight: 3,
+    fillColor: 'white',
+    fillOpacity: 1,
+  }).addTo(map)
+  explorePoint(lat, lon)
+}
+
+function clearPoint() {
+  pointRequest++
+  pointMarker?.remove()
+  pointMarker = null
+  point.value = null
+}
+
+// Layers changed (added, removed, new style or time): re-read the point.
+let pointTimer
+watch(
+  layers,
+  () => {
+    if (!point.value) return
+    clearTimeout(pointTimer)
+    pointTimer = setTimeout(() => explorePoint(point.value.lat, point.value.lon), 500)
+  },
+  { deep: true },
+)
+
 onMounted(() => {
   map = L.map(mapElement.value, { crs, scrollWheelZoom: false, attributionControl: true })
   setStartView()
@@ -129,6 +191,11 @@ onMounted(() => {
 
   markers = L.layerGroup().addTo(map)
   drawMarkers()
+  map.on('click', onMapClick)
+
+  // Leaflet measures its container once; re-measure when layout or fonts change its size.
+  resizeObserver = new ResizeObserver(() => map.invalidateSize())
+  resizeObserver.observe(mapElement.value)
 
   loadCatalog().then(
     (data) => {
@@ -150,18 +217,26 @@ watch(year, () => {
 
 onBeforeUnmount(() => {
   clearTimeout(sliderTimer)
+  clearTimeout(pointTimer)
+  resizeObserver.disconnect()
   map.remove()
 })
 </script>
 
 <template>
-  <div class="map" ref="mapElement"></div>
+  <div class="map-layout">
+    <div class="map-main">
+      <div class="map" ref="mapElement"></div>
+      <div class="maptools">
+        <strong>{{ year }}</strong>
+        <input aria-label="Map year" type="range" v-model.number="year" :min="selection.start" :max="selection.end" />
+        <small>{{ basemapStatus }}</small>
+      </div>
+    </div>
 
-  <div class="maptools">
-    <strong>{{ year }}</strong>
-    <input aria-label="Map year" type="range" v-model.number="year" :min="selection.start" :max="selection.end" />
-    <small>{{ basemapStatus }}</small>
+    <aside class="map-side">
+      <PointPanel :point="point" :selection="selection" :year="year" @close="clearPoint" />
+      <LayerPanel v-model:layers="layers" :catalog="catalog" :catalog-error="catalogError" :status="layerStatus" />
+    </aside>
   </div>
-
-  <LayerPanel v-model:layers="layers" :catalog="catalog" :catalog-error="catalogError" :status="layerStatus" />
 </template>
