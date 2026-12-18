@@ -131,9 +131,9 @@ async function geoserverValue(point, layer, entry) {
 // Rasdaman: the style's WCPS expression, sliced at the point
 // ---------------------------------------------------------------------------
 
-const coverageInfo = new Map() // coverage id -> {crs, axes: [first, second], title}
+const coverageInfo = new Map() // coverage id -> {crs, axes: [first, second]}
 
-/** Spatial CRS, spatial axis labels and title from WCS DescribeCoverage (cached). */
+/** Spatial CRS and spatial axis labels from WCS DescribeCoverage (cached). */
 async function describeCoverage(name) {
   if (coverageInfo.has(name)) return coverageInfo.get(name)
   const url = `${sources.rasdaman.url}?SERVICE=WCS&VERSION=2.0.1&REQUEST=DescribeCoverage&COVERAGEID=${encodeURIComponent(name)}`
@@ -143,9 +143,8 @@ async function describeCoverage(name) {
   if (!envelope) throw Error('No coverage envelope')
   const epsg = [...envelope[1].matchAll(/EPSG\/0\/(\d+)/g)].at(-1)?.[1]
   const labels = envelope[2].trim().split(/\s+/)
-  const title = /<ras:Title>'?(.*?)'?<\/ras:Title>/.exec(xml)?.[1] || ''
 
-  const info = { crs: 'EPSG:' + epsg, axes: labels.slice(-2), title } // spatial axes come last
+  const info = { crs: 'EPSG:' + epsg, axes: labels.slice(-2) } // spatial axes come last
   coverageInfo.set(name, info)
   return info
 }
@@ -173,7 +172,7 @@ async function rasdamanValue(point, layer, entry) {
   // A style that doesn't fix every non-spatial axis yields a series, not one value.
   if (Array.isArray(result)) return { value: null, error: 'This style returns a series here, not a single value.' }
   const value = Number(result)
-  return { value: isNoData(value) ? null : value, units: info.title }
+  return { value: isNoData(value) ? null : value, units: entry.units } // units from the catalog, if known
 }
 
 // ---------------------------------------------------------------------------

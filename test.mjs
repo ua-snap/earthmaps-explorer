@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { initial, series, validate, messages, pointPlace, parsePointPlace, placeLabel } from './climate.mjs'
-import { parseCapabilities, validateLayers, promptIndex } from './wms.mjs'
+import { parseCapabilities, validateLayers, promptIndex, coverageDetails, applyCoverageDetails } from './wms.mjs'
 import { checkPoint, nearestPlace } from './point.mjs'
 
 const loadData = (name) => JSON.parse(readFileSync('data/' + name + '.json'))
@@ -169,4 +169,45 @@ test('map points can be places in the comparison', () => {
   for (const bad of ['64.68,-148.53', '30.0000,-148.0000', '64.6830,-148.5379; drop', '__proto__']) {
     assert.throws(() => validate({ ...initial, places: [bad] }, places), undefined, bad)
   }
+})
+
+test('Zeus titles and units come from DescribeCoverage metadata', () => {
+  // Trimmed from real Zeus DescribeCoverage responses.
+  const rasTitle = `<swe:field name="air_freezing_index_Fdays"/><ras:Title>'Air Freezing Index (°F⋅days)'</ras:Title>`
+  const oneBand = `<ras:title>Climatologies of downscaled, bias-adjusted CMIP6 data for Alaska</ras:title>
+    <swe:field name="days_above"/><ras:days_above><ras:long_name>number of days per year with daily
+    maximum temperature above threshold</ras:long_name><ras:units>d</ras:units></ras:days_above>`
+  const cfTitle = `<ras:title>CMIP6 Monthly Data on a Common Grid, from 13 models</ras:title>
+    <swe:field name="clt"/><swe:field name="tas"/>`
+
+  assert.deepEqual(coverageDetails(rasTitle), { title: 'Air Freezing Index (°F⋅days)', units: '°F⋅days' })
+  assert.deepEqual(coverageDetails(oneBand), {
+    title: 'Days per year with daily maximum temperature above threshold',
+    units: 'days',
+  })
+  assert.deepEqual(coverageDetails(cfTitle), { title: 'CMIP6 Monthly Data on a Common Grid', units: null })
+  assert.deepEqual(coverageDetails('<nothing/>'), { title: null, units: null })
+
+  const shared = { title: 'CMIP6 CFFDRS Data', units: null }
+  const details = new Map([
+    ['cmip6_bui', shared],
+    ['cmip6_fwi', shared],
+    ['tmax_daily', { title: 'Daily maximum temperature', units: '°C' }],
+    ['tmax_daily_patch31d', { title: 'Daily maximum temperature', units: '°C' }],
+  ])
+  const names = [...details.keys(), 'piak_collab_wms']
+  const entries = applyCoverageDetails(
+    names.map((name) => ({ name, title: name })),
+    details,
+  )
+  assert.deepEqual(
+    entries.map((entry) => [entry.title, entry.units]),
+    [
+      ['CMIP6 CFFDRS Data (BUI)', undefined],
+      ['CMIP6 CFFDRS Data (FWI)', undefined],
+      ['Daily maximum temperature', '°C'],
+      ['Daily maximum temperature (patch31d)', '°C'],
+      ['Piak collab', undefined], // no metadata: the name, tidied
+    ],
+  )
 })

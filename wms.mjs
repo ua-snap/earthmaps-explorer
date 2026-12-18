@@ -11,6 +11,8 @@
 //    dimension parameters are ignored. Layers without styles come back as raw,
 //    near-black values, so they are left out.
 //  - Zeus renders EPSG:3857 transposed, so the map uses EPSG:3338 (Alaska Albers).
+//  - Zeus's WMS layer titles are just the coverage names. Readable titles (and
+//    units) come from each coverage's WCS DescribeCoverage metadata instead.
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { XMLParser } from 'fast-xml-parser'
@@ -24,11 +26,13 @@ export const MAX_LAYERS = 4
 export const DEFAULT_OPACITY = 0.75
 
 const CACHE_FILE = '.cache/wms-catalog.json'
-const CATALOG_VERSION = 2 // bump when the cached entry format changes
+const CATALOG_VERSION = 3 // bump when the cached entry format changes
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const FETCH_TIMEOUT_MS = 180_000
 const MAX_DIMENSION_VALUES = 1000
 const MAX_LEGEND_ENTRIES = 24
+const DESCRIBE_TIMEOUT_MS = 60_000
+const DESCRIBE_CONCURRENCY = 8
 
 // ---------------------------------------------------------------------------
 // Capabilities -> compact layer entries
@@ -139,6 +143,128 @@ export function parseCapabilities(xml, sourceId) {
 }
 
 // ---------------------------------------------------------------------------
+// Readable Zeus titles, from WCS DescribeCoverage
+// ---------------------------------------------------------------------------
+
+// CMIP6 variable codes that appear in Zeus titles.
+const TERMS = { pr: 'precipitation', tasmax: 'maximum temperature', tasmin: 'minimum temperature' }
+// CF unit strings, as people write them.
+const UNIT_NAMES = {
+  degC: '°C',
+  degree_C: '°C',
+  'degree C': '°C',
+  d: 'days',
+  'm s-1': 'm/s',
+  'mm d-1': 'mm/day',
+  'kg m-2': 'kg/m²',
+  degree: '°',
+}
+
+const decodeXml = (s) =>
+  s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** "'Downscaled CMIP6 pr WMS'" -> "Downscaled CMIP6 precipitation". */
+function tidyTitle(raw) {
+  return decodeXml(raw)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^'(.*)'$/, '$1')
+    .replace(/\s+WMS$/i, '')
+    .replace(/\b(pr|tasmax|tasmin)\b/g, (code) => TERMS[code])
+    .replace(/^number of days per year/i, 'Days per year')
+    .replace(/ (°[FC]⋅days)$/, ' ($1)') // "Air Thawing Index °F⋅days" -> "… (°F⋅days)"
+}
+
+/** "cmip6_wrf_4km_hurs_daily_wms_crstephenson" -> "Cmip6 wrf 4km hurs daily". */
+const humanizeName = (name) => capitalize(name.replace(/_(wms|crstephenson)(?=_|$)/g, '').replace(/_/g, ' '))
+
+/**
+ * Title and units from a DescribeCoverage document (null where it has none).
+ * The title is the first of: the coverage's own ras:Title; for a one-band
+ * coverage, that band's long_name; the CF global "title" attribute.
+ */
+export function coverageDetails(xml) {
+  const tag = (name, within = xml) => new RegExp(`<ras:${name}>([^<]*)</ras:${name}>`).exec(within)?.[1]
+  const bands = [...xml.matchAll(/<swe:field name="([^"]+)"/g)].map((match) => match[1])
+  // A lone band's own metadata block: <ras:tmax><ras:long_name>…</ras:long_name><ras:units>…</ras:tmax>
+  const band =
+    bands.length === 1
+      ? new RegExp(`<ras:${escapeRegExp(bands[0])}>([\\s\\S]*?)</ras:${escapeRegExp(bands[0])}>`).exec(xml)?.[1]
+      : null
+
+  const rasTitle = tag('Title')
+  const longName = band && tag('long_name', band)
+  const cfTitle = tag('title')?.split(', from ')[0] // drop the "…, from downscaled CMIP6 data" provenance
+  const title = rasTitle
+    ? tidyTitle(rasTitle)
+    : longName
+      ? capitalize(tidyTitle(longName))
+      : cfTitle
+        ? tidyTitle(cfTitle)
+        : null
+
+  // Units: the band's CF units ("1" means unitless), else a short trailing "(mm)" in the title.
+  const cfUnits = band && tag('units', band)
+  const units =
+    cfUnits && cfUnits !== '1'
+      ? (UNIT_NAMES[cfUnits] ?? decodeXml(cfUnits))
+      : /\(([^()\s:,]{1,12})\)$/.exec(title ?? '')?.[1]
+  return { title: title || null, units: units || null }
+}
+
+/**
+ * Give each Rasdaman entry its readable title and units. Entries that would
+ * share a title get the parts of their coverage names that differ, e.g.
+ * "CMIP6 CFFDRS Data for the North American Boreal Region (BUI)".
+ */
+export function applyCoverageDetails(entries, detailsByName) {
+  for (const entry of entries) {
+    const details = detailsByName.get(entry.name)
+    entry.title = details?.title || humanizeName(entry.name)
+    if (details?.units) entry.units = details.units
+  }
+
+  for (const group of Map.groupBy(entries, (entry) => entry.title.toLowerCase()).values()) {
+    if (group.length < 2) continue
+    const tokens = group.map((entry) => entry.name.split('_'))
+    const shared = tokens[0].filter((token) => tokens.every((list) => list.includes(token)))
+    group.forEach((entry, i) => {
+      const own = tokens[i]
+        .filter((token) => !shared.includes(token))
+        .map((token) => (/^[a-z]{2,4}$/.test(token) ? token.toUpperCase() : token)) // index codes: bui -> BUI
+      if (own.length) entry.title += ` (${own.join(', ')})`
+    })
+  }
+  return entries
+}
+
+/** DescribeCoverage details for each coverage; a coverage that fails is left out. */
+async function describeCoverages(names) {
+  const details = new Map()
+  const queue = [...names]
+  const worker = async () => {
+    for (let name = queue.shift(); name; name = queue.shift()) {
+      try {
+        const url = `${sources.rasdaman.url}?SERVICE=WCS&VERSION=2.0.1&REQUEST=DescribeCoverage&COVERAGEID=${encodeURIComponent(name)}`
+        const response = await fetch(url, { signal: AbortSignal.timeout(DESCRIBE_TIMEOUT_MS) })
+        if (response.ok) details.set(name, coverageDetails(await response.text()))
+      } catch {
+        // Keep the fallback title.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: DESCRIBE_CONCURRENCY }, worker))
+  return details
+}
+
+// ---------------------------------------------------------------------------
 // Fetching and caching
 // ---------------------------------------------------------------------------
 
@@ -146,7 +272,10 @@ async function fetchCapabilities(sourceId) {
   const url = sources[sourceId].url + '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities'
   const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
   if (!response.ok) throw Error(`${sources[sourceId].label} returned HTTP ${response.status}`)
-  return parseCapabilities(await response.text(), sourceId)
+  const entries = parseCapabilities(await response.text(), sourceId)
+  if (sourceId === 'rasdaman')
+    applyCoverageDetails(entries, await describeCoverages(entries.map((entry) => entry.name)))
+  return entries
 }
 
 function readCache() {
