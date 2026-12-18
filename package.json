@@ -1,0 +1,27 @@
+{
+  "name": "earthmaps-explorer",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "vite build",
+    "start": "node server.mjs",
+    "test": "node --test test.mjs",
+    "format": "prettier --write ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@a2ui/web_core": "^0.18.0",
+    "chart.js": "^4.6.3",
+    "fast-xml-parser": "^5.12.1",
+    "leaflet": "^1.9.4",
+    "vite": "^7.3.8",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.2",
+    "prettier": "^3.10.3"
+  }
+}

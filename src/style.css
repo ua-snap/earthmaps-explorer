@@ -1,0 +1,289 @@
+/* ---- Base & layout ---- */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f3f6f5;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  color: #18343a;
+}
+header {
+  background: #11393c;
+  color: white;
+}
+header > div,
+main {
+  width: min(1140px, 92%);
+  margin: auto;
+}
+header > div,
+.headline,
+.ask,
+.maptools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+header > div {
+  height: 70px;
+}
+.brand {
+  font-size: 21px;
+  letter-spacing: -0.6px;
+}
+.brand span {
+  font-weight: 350;
+  color: #b3e4dc;
+}
+header button {
+  background: transparent;
+  color: white;
+  border-color: #537374;
+}
+/* ---- Form controls & buttons ---- */
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  padding: 9px 12px;
+  background: white;
+  border: 1px solid #cfdbd9;
+  border-radius: 9px;
+  max-width: 100%;
+}
+button,
+summary,
+select {
+  cursor: pointer;
+}
+button:hover {
+  border-color: #17887b;
+  color: #17887b;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.primary,
+.primary:hover {
+  background: #00776e;
+  color: white;
+  border-color: #00776e;
+  padding: 12px 20px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* ---- Intro & question box ---- */
+.intro {
+  padding: 34px 0 15px;
+}
+.intro small {
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #05766b;
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  margin: 0;
+}
+h1 {
+  font-size: clamp(30px, 4vw, 46px);
+  margin: 6px 0 22px;
+}
+h2 {
+  font-size: 26px;
+  margin-bottom: 6px;
+}
+h3 {
+  font-size: 18px;
+  margin: 0 0 16px;
+}
+.ask {
+  background: white;
+  border: 1px solid #adc9c4;
+  border-radius: 15px;
+  padding: 8px;
+  box-shadow: 0 4px 12px #163f3c09;
+}
+.ask input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  font-size: 16px;
+}
+.suggest,
+.chips,
+.controls,
+.stats {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.suggest button {
+  font-size: 13px;
+  background: transparent;
+  border-radius: 30px;
+  padding: 6px 12px;
+}
+/* ---- Manual controls ---- */
+.filters {
+  padding-bottom: 18px;
+  border-bottom: 1px solid #cddbd9;
+}
+summary,
+a {
+  color: #006d63;
+  font-weight: 550;
+}
+.controls label {
+  display: grid;
+  gap: 6px;
+  text-transform: capitalize;
+}
+.chips {
+  align-items: center;
+}
+/* ---- Results: headline, stat cards, panels ---- */
+.headline {
+  margin: 28px 0 18px;
+}
+.note,
+small,
+footer {
+  color: #516b6d;
+  font-size: 13px;
+}
+.stats > div,
+article {
+  background: white;
+  border: 1px solid #dce6e4;
+  border-radius: 14px;
+  padding: 20px;
+  min-width: 0;
+}
+.stats > div {
+  flex: 1 1 215px;
+}
+.stats strong {
+  display: block;
+  font-size: 28px;
+  margin: 5px 0;
+}
+.stats b {
+  font-size: 14px;
+}
+.panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.DataTable,
+article:only-child,
+article:last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+/* ---- Panel contents: chart, map, table ---- */
+.plot {
+  height: 355px;
+}
+.map {
+  height: 285px;
+  border-radius: 10px;
+  background: #d8e6e6;
+  z-index: 0;
+}
+.maptools {
+  padding: 10px 0 2px;
+}
+.maptools input {
+  flex: 1;
+  min-width: 0;
+}
+.overlay {
+  font-size: 13px;
+}
+input {
+  accent-color: #00776e;
+}
+.scroll,
+pre {
+  overflow: auto;
+  max-height: 340px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+td,
+th {
+  text-align: right;
+  padding: 9px;
+  border-bottom: 1px solid #e9efed;
+}
+th {
+  background: #edf5f2;
+  position: sticky;
+  top: 0;
+}
+td:first-child,
+th:first-child {
+  text-align: left;
+}
+
+/* ---- Footer, errors, Leaflet tweaks ---- */
+footer {
+  padding: 25px 0 48px;
+}
+footer p {
+  margin: 6px 0;
+}
+.error {
+  background: #fff3e5;
+  padding: 12px;
+  color: #873411;
+}
+.leaflet-tooltip {
+  white-space: normal;
+  width: max-content;
+  max-width: 200px;
+}
+/* ---- Narrow screens ---- */
+@media (max-width: 780px) {
+  .panels {
+    grid-template-columns: 1fr;
+  }
+  .ask {
+    flex-wrap: wrap;
+  }
+  .ask input {
+    min-width: 100%;
+  }
+  .ask button {
+    width: 100%;
+  }
+  .plot {
+    height: 260px;
+  }
+  .headline {
+    align-items: start;
+  }
+  .controls label {
+    max-width: 100%;
+  }
+  .stats > div {
+    flex-basis: 145px;
+  }
+  article {
+    padding: 13px;
+  }
+}
