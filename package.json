@@ -17,6 +17,8 @@
     "chart.js": "^4.6.3",
     "fast-xml-parser": "^5.12.1",
     "leaflet": "^1.9.4",
+    "proj4": "^2.23.0",
+    "proj4leaflet": "^1.0.2",
     "vite": "^7.3.8",
     "vue": "^3.5.47"
   },

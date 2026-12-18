@@ -29,8 +29,8 @@ export const initial = {
   start: 2030,
   end: 2050,
   month: 7, // 1–12, or 0 for the mean of all twelve months
-  overlay: false, // show the Zeus precipitation raster on the map
   views: [...views],
+  layers: [], // WMS map layers [{id, style, dims, opacity}], checked by wms.mjs validateLayers()
 }
 
 const MAX_PLACES = 3
@@ -83,10 +83,11 @@ export function validate(selection, places) {
     throw Error('Historical data end in 2014. SSP projections start in 2015.')
   }
 
-  // The overlay only makes sense when the map is shown.
-  p.overlay = p.overlay === true && p.views.includes('ClimateMap')
+  // Map layers are checked against the WMS catalog by the server (wms.mjs);
+  // here we only make sure the field has the right shape.
+  if (p.layers !== undefined && !Array.isArray(p.layers)) throw Error('Map layers must be a list.')
 
-  return Object.fromEntries(Object.keys(initial).map((key) => [key, p[key]]))
+  return Object.fromEntries(Object.keys(initial).map((key) => [key, p[key] ?? initial[key]]))
 }
 
 /**

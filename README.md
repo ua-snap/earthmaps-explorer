@@ -4,11 +4,13 @@ A local Vue 3 climate explorer for SNAP. The initial view is a saved EarthMaps c
 
 ## Run on your Mac
 
-Use Node 22.12+ or 24 and the current Claude Code CLI. The built web app is included. From the unpacked folder run:
+Use Node 22.12+ or 24 and the current Claude Code CLI. The web app is not checked in (dist/ is ignored by git), so install and build it first. From the project folder run:
 
-    node server.mjs
+    npm ci
+    npm run build
+    npm run dev
 
-Visit http://127.0.0.1:4173 in your browser. Stop with Control-C. No npm install is needed to run this build. The server uses the Node standard library only. It binds to loopback and checks host and request origin. Keep it local.
+Visit http://127.0.0.1:4173 in your browser. Stop with Control-C. Rebuild after changing anything under src/. The server binds to loopback and checks host and request origin. Keep it local.
 
 For natural language install Claude Code per https://code.claude.com/docs/en/overview and run the following in Terminal with your authorized account.
 
@@ -16,13 +18,13 @@ For natural language install Claude Code per https://code.claude.com/docs/en/ove
     claude auth status
     claude -p "Reply with OK"
 
-Use the same terminal environment to launch Node. Set CLAUDE_BIN to the absolute CLI path if needed. This uses print mode, disables built-in tools, supplies an empty strict MCP config and disables session persistence. It removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from the child environment to favor CLI login. Your CLI account, provider configuration, plan, usage limits and organization policies apply. A Claude web login alone does not install or authenticate the CLI. No credentials are entered into Vue. Questions and current selections go to Claude. EarthMaps and Zeus receive fixed data requests. Stadia Maps (OpenMapTiles/OpenStreetMap) supplies the basemap, keyless on localhost only. No MCP server or production changes required.
+Use the same terminal environment to launch Node. Set CLAUDE_BIN to the absolute CLI path if needed. This uses print mode, disables built-in tools, supplies an empty strict MCP config and disables session persistence. It removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from the child environment to favor CLI login. Your CLI account, provider configuration, plan, usage limits and organization policies apply. A Claude web login alone does not install or authenticate the CLI. No credentials are entered into Vue. Questions and current selections go to Claude. Questions also carry a compact index of the WMS layer catalog. EarthMaps receives fixed data requests. The server reads WMS capabilities from SNAP's GeoServer and Rasdaman; the browser loads map tiles directly from them. No MCP server or production changes required.
 
 ## Five-minute demo
 
 1. Show the saved July 2030–2050 temperature comparison. Expand “Inspect A2UI messages” and point out the component list and /climate/series binding.
 2. Ask “Compare Fairbanks and Anchorage July air temperature 2030 to 2050 for SSP245 and SSP585 as a chart and table.”
-3. Ask “Keep SSP585 and show a map too.” Move the map year slider. Try “Add a Zeus daily precipitation overlay for July 2050.” The separate raster can also be enabled manually.
+3. Ask “Keep SSP585 and show a map too.” Move the map year slider. Try “Add the mid-century air freezing index layer.” Layers can also be found with the search box under the map.
 4. Use the CSV button. Ask for a table only and compare the new component tree.
 5. For less network dependency start with PREFER_SAVED=1 node server.mjs. This uses the two saved temperature datasets whenever eligible. Other queries still need the API. Manual controls and Reset demo work without Claude.
 
@@ -32,30 +34,32 @@ Claude returns a constrained view plan. climate.mjs validates it and compiles it
 
 The monthly CMIP6 EarthMaps endpoint supports the variables, models and scenarios shown in the controls. Choose up to three communities, three scenarios, one variable and one model over up to 61 years. Month 0 averages the 12 monthly values equally. Annual results omit incomplete years. An annual average of monthly maxima is not the year's extreme. No unit transformations beyond the EarthMaps response. Check model availability, scenario membership and missing years before scientific use. Places are a saved Alaska subset keyed by name, with approximate demo points at 64.84,-147.72 and 61.22,-149.90. The demo files contain the actual JSON response data for those points, 2030–2050 tas, downloaded December 17, 2026. Live results are cached in memory until eviction or restart. Each source link identifies the request used.
 
-The optional Zeus WMS overlay is a distinct downscaled 7ModelAvg precipitation raster on day one of the chosen month (July in annual mode). Its scenario selector uses the selected scenarios. It uses the server default style, with no calibrated legend. Do not interpret colors quantitatively. The client requests a fixed EPSG:3857 image via raster.mjs. Layer names and time coordinates were checked against partial GetCapabilities output, but GetMap timed out during development. Verify image, reprojection and default styling from your network before presenting. If the server requires a published style or native CRS, adapt raster.mjs and the corresponding map bounds. The point symbols are EarthMaps series and work separately.
+Map layers come from SNAP's GeoServer (https://gs.earthmaps.io/geoserver/wms) and Rasdaman (https://zeus.snap.uaf.edu/rasdaman/ows). wms.mjs reads both GetCapabilities documents (Rasdaman's is about 140 MB, so the first build takes a few seconds and up to ~0.5 GB of memory), keeps a compact catalog in .cache/wms-catalog.json for a day, and validates each selection's layers (up to four; style, dimensions and opacity). The map uses Alaska Albers (EPSG:3338) with SNAP's alaska_osm basemap, because Rasdaman renders EPSG:3857 transposed. On Rasdaman, a named style is a preset that fixes the slice (era, model, scenario) and colour table, and dimension parameters are ignored; layers without a style render raw near-black values and are left out of the catalog, which also removes the daily cmip6_downscaled layers. Rasdaman legends are drawn from each style's colour table; GeoServer legends use GetLegendGraphic. The community point symbols are EarthMaps series and work separately from the layers.
 
-Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). Raster service https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © Stadia Maps © OpenMapTiles © OpenStreetMap contributors (https://stadiamaps.com/). CARTO's basemaps were dropped because they now require an API key.
+Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). WMS services https://gs.earthmaps.io/geoserver/wms and https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © OpenStreetMap contributors, via SNAP's GeoServer (atlas_mapproxy:alaska_osm).
 
 ## Develop
 
     npm ci
     npm test
     npm run build
-    npm start
+    npm run dev
     npm run format   # Prettier, configured in .prettierrc.json
 
 Project layout:
 
-    server.mjs        Local HTTP server: /ask (Claude + EarthMaps), /raster, static dist/
+    server.mjs        Local HTTP server: /ask (Claude + EarthMaps), /wms/catalog, static dist/
     climate.mjs       Shared rules: options, validate(), series(), A2UI messages()
-    raster.mjs        Zeus WMS overlay proxy
+    wms.mjs           WMS layer catalog (GeoServer + Rasdaman) and layer validation
     test.mjs          node:test unit tests
     data/             Places, Alaska outline, bundled EarthMaps responses
     src/main.js       Front-end entry
     src/App.vue       Page layout, request/response handling, CSV export
     src/a2ui.js       Validates and unpacks the server's A2UI messages
     src/constants.js  Month names, palette, panel titles
-    src/components/   TrendChart, ClimateMap, DataTable, ManualControls
+    src/wms.js        Loads the catalog in the browser, builds Leaflet WMS layers
+    src/map/alaska.js EPSG:3338 CRS (Proj4Leaflet) and basemap
+    src/components/   TrendChart, ClimateMap, LayerPanel, DataTable, ManualControls
     src/style.css     Styles
 
 Rebuild after frontend or climate module changes. For details see https://a2ui.org/ and https://code.claude.com/docs/en/cli-reference . The code uses the locally authenticated CLI, not a hosted multiuser API. No production deployment or public authentication is included.

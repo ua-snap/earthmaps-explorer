@@ -73,6 +73,18 @@ async function load(text = '', saved = false) {
   }
 }
 
+/** Props for one panel. The map also edits the WMS layers of the editable selection. */
+function panelProps(panel) {
+  const props = { rows: panel.rows, selection: shown.value }
+  if (panel.name === 'ClimateMap') {
+    props.layers = selection.value.layers
+    props['onUpdate:layers'] = (layers) => (selection.value.layers = layers)
+  } else {
+    props.years = years.value
+  }
+  return props
+}
+
 function resetDemo() {
   selection.value = structuredClone(initial)
   load('', true)
@@ -150,7 +162,7 @@ onMounted(resetDemo)
       <div class="panels" :key="revision">
         <article v-for="panel in surface.panels" :class="panel.name" :key="panel.name">
           <h3>{{ panelTitles[panel.name] }}</h3>
-          <component :is="panelComponents[panel.name]" :rows="panel.rows" :selection="shown" :years="years" />
+          <component :is="panelComponents[panel.name]" v-bind="panelProps(panel)" />
         </article>
       </div>
 

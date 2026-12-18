@@ -1,5 +1,6 @@
 <!-- One row per year, one column per series. Missing values show as "—". -->
 <script setup>
+defineOptions({ inheritAttrs: false }) // ignore panel props meant for other components
 defineProps({
   rows: { type: Array, required: true },
   years: { type: Array, required: true },

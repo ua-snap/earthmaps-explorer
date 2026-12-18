@@ -1,43 +1,37 @@
 <!--
-  Leaflet map of the selected communities with their value for one year
-  (chosen with the slider), plus an optional Zeus precipitation raster.
+  Leaflet map in Alaska Albers (EPSG:3338): the selected communities with
+  their value for one year (chosen with the slider), plus any WMS layers from
+  SNAP's GeoServer and Rasdaman, managed in the LayerPanel below the map.
 -->
 <script setup>
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
 import L from 'leaflet'
 import alaska from '../../data/alaska.json'
 import places from '../../data/places.json'
 import { variables } from '../../climate.mjs'
-import { months, palette } from '../constants.js'
+import { palette } from '../constants.js'
+import { crs, basemapLayer } from '../map/alaska.js'
+import { loadCatalog, createWmsLayer, wmsOptions } from '../wms.js'
+import LayerPanel from './LayerPanel.vue'
 
 const props = defineProps({
   rows: { type: Array, required: true },
   selection: { type: Object, required: true },
 })
+// The editable selection's WMS layers ([{id, style, dims, opacity}]), bottom to top.
+const layers = defineModel('layers', { type: Array, default: () => [] })
 
-// Lat/lon corners of the EPSG:3857 BBOX requested in raster.mjs.
-const RASTER_BOUNDS = [
-  [55.196005, -176.069796],
-  [72.129504, -128.459086],
-]
 const SLIDER_DEBOUNCE_MS = 400
-
-// Stadia Maps "Alidade Smooth": a light, low-contrast basemap. Stadia serves it
-// without an API key to pages on localhost/127.0.0.1; any other host needs the
-// domain registered (or an API key) at https://client.stadiamaps.com/.
-// ({r} requests @2x tiles on high-DPI screens.)
-const BASEMAP_URL = 'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png'
-const BASEMAP_ATTRIBUTION =
-  '© <a href="https://stadiamaps.com/">Stadia Maps</a> © <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
 const mapElement = ref()
 const year = ref(props.selection.end)
-const showRaster = ref(!!props.selection.overlay)
-const rasterScenario = ref(props.selection.scenarios[0])
-const rasterStatus = ref('')
 const basemapStatus = ref('')
+const catalog = ref(null)
+const catalogError = ref('')
+const layerStatus = reactive({}) // layer id -> loading/error text
 
-let map, markers, rasterLayer
+let map, markers
+const drawn = new Map() // layer id -> {leaflet, paramsKey}
 
 /** Tooltip text: "Fairbanks · SSP585 · 16.3 °C / SSP245 · 15.1 °C". */
 function markerLabel(place) {
@@ -63,44 +57,52 @@ function drawMarkers() {
   })
 }
 
-function drawRaster() {
-  rasterLayer?.remove()
-  rasterLayer = null
-  rasterStatus.value = ''
-  if (!showRaster.value) return
+/** Bring the Leaflet WMS layers in line with `layers`: add, update, reorder, remove. */
+function syncWmsLayers() {
+  if (!map || !catalog.value) return
+  const wanted = new Set(layers.value.map((layer) => layer.id))
 
-  const historical = rasterScenario.value === 'historical'
-  if (historical !== year.value < 2015 || year.value < 1965) {
-    rasterStatus.value = 'Choose a compatible year and scenario (1965–2014 historical, 2015+ SSP).'
-    return
+  for (const [id, { leaflet }] of drawn) {
+    if (!wanted.has(id)) {
+      leaflet.remove()
+      drawn.delete(id)
+      delete layerStatus[id]
+    }
   }
 
-  // Annual selections (month 0) use July.
-  const date = year.value + '-' + String(props.selection.month || 7).padStart(2, '0') + '-01'
-  rasterStatus.value = 'Loading Zeus raster…'
+  layers.value.forEach((layer, index) => {
+    const entry = catalog.value.byId.get(layer.id)
+    if (!entry) return
+    const paramsKey = JSON.stringify([layer.style, layer.dims])
+    let item = drawn.get(layer.id)
 
-  const layer = L.imageOverlay('/raster?date=' + date + '&scenario=' + rasterScenario.value, RASTER_BOUNDS, {
-    opacity: 0.64,
+    if (!item) {
+      const leaflet = createWmsLayer(layer, entry, catalog.value)
+      leaflet
+        .on('loading', () => (layerStatus[layer.id] = 'Loading tiles…'))
+        .on('load', () => (layerStatus[layer.id] = ''))
+        .on('tileerror', () => (layerStatus[layer.id] = 'Some tiles failed to load from the WMS server.'))
+        .addTo(map)
+      item = { leaflet, paramsKey }
+      drawn.set(layer.id, item)
+    } else if (item.paramsKey !== paramsKey) {
+      const { styles, ...rest } = wmsOptions(layer, entry)
+      item.leaflet.setParams({ styles, ...dimensionParams(rest) })
+      item.paramsKey = paramsKey
+    }
+
+    item.leaflet.setOpacity(layer.opacity)
+    item.leaflet.setZIndex(index + 1) // list order = drawing order, last on top
   })
-  rasterLayer = layer
-  // Ignore events from a layer that has since been replaced.
-  layer
-    .on('error', () => {
-      if (layer === rasterLayer) rasterStatus.value = 'Zeus did not return a PNG. Community values remain available.'
-    })
-    .on('load', () => {
-      if (layer === rasterLayer) rasterStatus.value = 'Zeus · ' + date + ' · native WMS styling'
-    })
-    .addTo(map)
 }
 
-function draw() {
-  drawMarkers()
-  drawRaster()
+/** Only the DIM_/TIME/ELEVATION entries of a WMS options object. */
+function dimensionParams(options) {
+  return Object.fromEntries(Object.entries(options).filter(([key]) => /^(DIM_|TIME$|ELEVATION$)/.test(key)))
 }
 
 onMounted(() => {
-  map = L.map(mapElement.value, { scrollWheelZoom: false, attributionControl: true }).setView([63, -150], 5)
+  map = L.map(mapElement.value, { crs, scrollWheelZoom: false, attributionControl: true }).setView([63, -150], 1)
 
   // Plain Alaska outline until the first basemap tile arrives (offline fallback).
   const outline = L.geoJSON(alaska, {
@@ -108,26 +110,34 @@ onMounted(() => {
     style: { fillColor: '#f6f6ed', color: '#97b4b3', weight: 1, fillOpacity: 1 },
   }).addTo(map)
 
-  L.tileLayer(BASEMAP_URL, { attribution: BASEMAP_ATTRIBUTION, maxZoom: 15 })
+  basemapLayer()
     .on('tileload', () => outline.remove())
-    .on('tileerror', () => (basemapStatus.value = 'Some map tiles unavailable'))
+    .on('tileerror', () => (basemapStatus.value = 'Some basemap tiles unavailable'))
     .addTo(map)
 
   markers = L.layerGroup().addTo(map)
   map.fitBounds(
     props.selection.places.map((place) => places[place]),
-    { padding: [65, 55], maxZoom: 6 },
+    { padding: [65, 55], maxZoom: 4 },
   )
-  draw()
+  drawMarkers()
+
+  loadCatalog().then(
+    (data) => {
+      catalog.value = data
+      syncWmsLayers()
+    },
+    (e) => (catalogError.value = e.message),
+  )
 })
 
-watch([rasterScenario, showRaster], draw)
+watch(layers, syncWmsLayers, { deep: true })
 
-// Debounce the slider so dragging doesn't request a raster per step.
+// Debounce the slider so dragging doesn't redraw on every step.
 let sliderTimer
 watch(year, () => {
   clearTimeout(sliderTimer)
-  sliderTimer = setTimeout(draw, SLIDER_DEBOUNCE_MS)
+  sliderTimer = setTimeout(drawMarkers, SLIDER_DEBOUNCE_MS)
 })
 
 onBeforeUnmount(() => {
@@ -145,16 +155,5 @@ onBeforeUnmount(() => {
     <small>{{ basemapStatus }}</small>
   </div>
 
-  <label class="overlay">
-    <input type="checkbox" v-model="showRaster" />
-    Zeus · Daily precipitation overlay (7-model average)
-  </label>
-
-  <div v-if="showRaster" class="note">
-    First day of {{ months[selection.month || 7] }} · mm/day · separate 4 km dataset ·
-    <select aria-label="Raster scenario" v-model="rasterScenario">
-      <option v-for="s in selection.scenarios" :key="s">{{ s }}</option>
-    </select>
-    {{ rasterStatus }}
-  </div>
+  <LayerPanel v-model:layers="layers" :catalog="catalog" :catalog-error="catalogError" :status="layerStatus" />
 </template>

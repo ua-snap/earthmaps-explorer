@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { initial, series, validate, messages } from './climate.mjs'
-import { mapUrl } from './raster.mjs'
+import { parseCapabilities, validateLayers, promptIndex } from './wms.mjs'
 
 const loadData = (name) => JSON.parse(readFileSync('data/' + name + '.json'))
 
@@ -37,13 +37,96 @@ test('only supported selections pass', () => {
   }
 })
 
-test('WMS parameters constrained', () => {
-  assert.match(mapUrl(new URLSearchParams('date=2050-07-01&scenario=ssp585')), /7ModelAvg_ssp585/)
-  assert.throws(() => mapUrl(new URLSearchParams('date=2050-07-01&scenario=foo')))
-})
-
 test('A2UI layout follows the requested components', () => {
   const [, , layout] = messages({ ...initial, views: ['DataTable'] }, {})
   const root = layout.updateComponents.components[0]
   assert.deepEqual(root.children, ['DataTable'])
+})
+
+// ---------------------------------------------------------------------------
+// WMS catalog
+// ---------------------------------------------------------------------------
+
+const capabilities = (layers) => `<?xml version="1.0"?>
+<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <Capability><Layer><Title>Root</Title>${layers}</Layer></Capability>
+</WMS_Capabilities>`
+
+const geoserverXml = capabilities(`
+  <Layer><Name>fire:lightning</Name><Title>Monthly lightning</Title><Abstract>Strikes per month</Abstract>
+    <Dimension name="time" units="ISO8601" default="2015-06-01T00:00:00Z">2015-05-01T00:00:00.000Z,2015-06-01T00:00:00.000Z</Dimension>
+    <Style><Name>lightning</Name><Title>Lightning</Title>
+      <LegendURL><OnlineResource xlink:href="https://gs.example/legend.png"/></LegendURL></Style>
+  </Layer>
+  <Layer><Title>Group</Title><Layer><Name>nested:permafrost</Name><Title>Permafrost</Title></Layer></Layer>`)
+
+const rasdamanXml = capabilities(`
+  <Layer><Name>freezing_index</Name><Title>freezing_index</Title>
+    <Abstract>&lt;ows:AdditionalParameters&gt;&lt;ows:Name&gt;size&lt;/ows:Name&gt;&lt;/ows:AdditionalParameters&gt;</Abstract>
+    <Dimension name="year">1950,1951</Dimension>
+    <Style><Name>midcentury</Name><Title>midcentury</Title>
+      <Abstract>Mid-Century 2040-2069 &lt;rasdaman&gt;&lt;ColorTableDefinition&gt;{"type": "intervals", "colorTable": {"-9999": [0,0,0,0], "1000": [10,20,30,255], "0": [1,2,3,255]}}&lt;/ColorTableDefinition&gt;&lt;/rasdaman&gt;</Abstract></Style>
+    <Style><Name>historical</Name><Title>historical</Title><Abstract>Historical 1980-2009</Abstract></Style>
+  </Layer>
+  <Layer><Name>daily_raw</Name><Title>daily_raw</Title><Dimension name="time">"2015-01-01T12:00:00.000Z"</Dimension></Layer>`)
+
+const catalog = {
+  layers: [...parseCapabilities(geoserverXml, 'geoserver'), ...parseCapabilities(rasdamanXml, 'rasdaman')],
+}
+const layer = (id) => catalog.layers.find((entry) => entry.id === id)
+
+test('capabilities: GeoServer layers keep dimensions, legends and nested layers', () => {
+  assert.deepEqual(
+    catalog.layers.map((entry) => entry.id),
+    ['geoserver:fire:lightning', 'geoserver:nested:permafrost', 'rasdaman:freezing_index'],
+  )
+  const lightning = layer('geoserver:fire:lightning')
+  assert.equal(lightning.title, 'Monthly lightning')
+  assert.equal(lightning.styles[0].legendUrl, 'https://gs.example/legend.png')
+  assert.deepEqual(lightning.dims[0].values, ['2015-05-01T00:00:00.000Z', '2015-06-01T00:00:00.000Z'])
+  assert.equal(lightning.dims[0].default, '2015-05-01T00:00:00.000Z') // advertised default isn't a listed value
+})
+
+test('capabilities: Rasdaman keeps only styled layers, with readable styles and legends', () => {
+  const freezing = layer('rasdaman:freezing_index')
+  assert.equal(freezing.title, 'freezing index')
+  assert.equal(freezing.abstract, '') // OWS metadata stripped
+  assert.deepEqual(freezing.dims, []) // styles fix the slice
+  assert.equal(freezing.styles[0].description, 'Mid-Century 2040-2069')
+  assert.deepEqual(
+    freezing.styles[0].colorTable.entries.map((e) => e.value),
+    ['0', '1000'], // sorted numerically, transparent no-data dropped
+  )
+  assert.equal(freezing.styles[1].colorTable, null)
+})
+
+test('layer selections are checked against the catalog', () => {
+  assert.deepEqual(validateLayers(undefined, catalog), [])
+  assert.deepEqual(validateLayers([{ id: 'rasdaman:freezing_index' }], catalog), [
+    { id: 'rasdaman:freezing_index', style: 'midcentury', dims: {}, opacity: 0.75 },
+  ])
+  assert.deepEqual(
+    validateLayers(
+      [{ id: 'geoserver:fire:lightning', dims: { time: '2015-06-01T00:00:00.000Z' }, opacity: 5 }],
+      catalog,
+    ),
+    [{ id: 'geoserver:fire:lightning', style: 'lightning', dims: { time: '2015-06-01T00:00:00.000Z' }, opacity: 1 }],
+  )
+
+  const invalid = [
+    'not a list',
+    [{ id: 'rasdaman:daily_raw' }], // excluded from the catalog
+    [{ id: 'rasdaman:freezing_index', style: 'bogus' }],
+    [{ id: 'geoserver:fire:lightning', dims: { time: '1999-01-01' } }],
+    [{ id: 'geoserver:fire:lightning' }, { id: 'geoserver:fire:lightning' }],
+    Array.from({ length: 5 }, (_, i) => ({ id: 'x' + i })),
+  ]
+  for (const layers of invalid) assert.throws(() => validateLayers(layers, catalog), undefined, JSON.stringify(layers))
+})
+
+test('prompt index lists ids with styles or dimension values', () => {
+  const lines = promptIndex(catalog).split('\n')
+  assert.equal(lines.length, 3)
+  assert.match(lines[0], /^geoserver:fire:lightning \| Monthly lightning \| time: 2015-05-01/)
+  assert.match(lines[2], /styles: midcentury \(Mid-Century 2040-2069\); historical/)
 })

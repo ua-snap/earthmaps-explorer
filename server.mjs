@@ -1,7 +1,7 @@
 // Local-only HTTP server for EarthMaps Explorer.
 //
 //   POST /ask     question + current selection -> A2UI messages (JSON)
-//   GET  /raster  Zeus WMS precipitation PNG (see raster.mjs)
+//   GET  /wms/catalog  WMS layers from SNAP's GeoServer and Rasdaman (see wms.mjs)
 //   GET  /*       static files from dist/
 //
 // Natural-language questions are turned into a selection by the locally
@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { resolve, extname } from 'node:path'
 import { initial, validate, series, messages, variables, models, scenarios, views } from './climate.mjs'
-import { raster } from './raster.mjs'
+import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } from './wms.mjs'
 
 // Resolve data/ and dist/ relative to this file, wherever it is launched from.
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
@@ -37,15 +37,13 @@ const run = promisify(execFile)
 // Claude: question -> selection
 // ---------------------------------------------------------------------------
 
-function systemPrompt(previous) {
+function systemPrompt(previous, catalog) {
   return [
     `You design A2UI climate surfaces.`,
     `Output ONLY a JSON object like ${JSON.stringify(initial)}.`,
     `Choose views and order relevant to the user's request from ${views}.`,
-    `ClimateMap plots selected community values with an optional separately labeled Zeus layer.`,
-    `For a request to add a Rasdaman or Zeus precipitation overlay set overlay:true and include ClimateMap.`,
-    `It is the first day of the selected month (July for annual charts), 7ModelAvg, only from 1965.`,
-    `It does not change the community variable.`,
+    `ClimateMap plots selected community values and can show WMS map layers.`,
+    `Map layers do not change the community variable or series.`,
     `TrendChart shows years, DataTable raw annual or monthly series.`,
     `For broad queries include all.`,
     `No text outside JSON.`,
@@ -60,12 +58,28 @@ function systemPrompt(previous) {
     `Default July 2030-2050 SSP585 for unspecified projected temperature.`,
     `For unsupported questions, seasons, metrics or ambiguity return {"clarify":"short helpful clarification"}.`,
     `Never fabricate data or execute tools.`,
+    ...layerInstructions(catalog),
     `Previous state: ${JSON.stringify(previous)}`,
   ].join(' ')
 }
 
+/** Prompt text describing map layers, or a note that the catalog is unavailable. */
+function layerInstructions(catalog) {
+  if (!catalog) return [`Map layers are unavailable right now; keep "layers" as in the previous state.`]
+  return [
+    `"layers" lists 0-${MAX_LAYERS} WMS map layers drawn on ClimateMap, bottom to top, as {"id","style","dims","opacity"}.`,
+    `Add a layer only when the user asks for a map layer, overlay or a dataset shown below; include ClimateMap when layers are present.`,
+    `Keep previous layers on followups unless asked to remove or change them.`,
+    `Use only ids from the index below. rasdaman layers: choose the style whose description matches the requested era, model or scenario; dims stay {}.`,
+    `geoserver layers: style may be "" for the default; set dims only to listed values.`,
+    `opacity 0.1-1, default 0.75.`,
+    `If no listed layer fits, return {"clarify":"..."} naming close matches.`,
+    `Layer index (id | title | styles or dimensions):\n${promptIndex(catalog)}\n`,
+  ]
+}
+
 /** Run `claude -p` with no tools, no MCP servers and no saved session. */
-async function askClaude(question, previous) {
+async function askClaude(question, previous, catalog) {
   // Drop API credentials so the CLI uses the user's own login.
   const env = { ...process.env }
   delete env.ANTHROPIC_API_KEY
@@ -82,7 +96,7 @@ async function askClaude(question, previous) {
     '{"mcpServers":{}}',
     '--no-session-persistence',
     '--system-prompt',
-    systemPrompt(previous),
+    systemPrompt(previous, catalog),
     '--',
     'Climate question: ' + question,
   ]
@@ -98,10 +112,10 @@ async function askClaude(question, previous) {
 }
 
 /** Ask Claude for a selection object (not yet validated). */
-async function plan(question, previous) {
+async function plan(question, previous, catalog) {
   let stdout
   try {
-    stdout = await askClaude(question, previous)
+    stdout = await askClaude(question, previous, catalog)
   } catch {
     throw Error(
       'Claude Code unavailable. Check claude auth status and claude -p in your terminal. Manual controls still work.',
@@ -176,8 +190,27 @@ async function getData(place, p, preferSaved) {
 // /ask: request body -> A2UI messages
 // ---------------------------------------------------------------------------
 
+/** The WMS catalog, or null if neither server could be read. */
+async function catalogOrNull() {
+  try {
+    return await getCatalog()
+  } catch {
+    return null
+  }
+}
+
+/** Validate the generic selection, then its map layers against the catalog. */
+function validateSelection(selection, catalog) {
+  const p = validate(selection, places)
+  if (p.layers.length && !catalog)
+    throw Error('The WMS layer catalog is unavailable. Remove the map layers or try again.')
+  p.layers = catalog ? validateLayers(p.layers, catalog) : []
+  return p
+}
+
 async function answer(body) {
-  const previous = validate(body.selection || initial, places)
+  const catalog = await catalogOrNull()
+  const previous = validateSelection(body.selection || initial, catalog)
 
   const question = body.question
   if (question && (typeof question !== 'string' || question.length > MAX_QUESTION_LENGTH)) {
@@ -185,7 +218,13 @@ async function answer(body) {
   }
 
   // With a question, Claude proposes the next selection; otherwise use the manual one.
-  const p = question ? validate(await plan(question, previous), places) : previous
+  let p = previous
+  if (question) {
+    const proposal = await plan(question, previous, catalog)
+    // If Claude leaves out "layers", keep the current ones.
+    if (proposal && !proposal.clarify && proposal.layers === undefined) proposal.layers = previous.layers
+    p = validateSelection(proposal, catalog)
+  }
 
   const preferSaved = body.saved || preferSavedByDefault
   const results = await Promise.all(p.places.map((place) => getData(place, p, preferSaved)))
@@ -263,10 +302,17 @@ http
       const url = new URL(req.url, origin)
       if (req.method === 'POST' && url.pathname === '/ask') return await handleAsk(req, send)
       if (req.method !== 'GET') return send({}, 405)
-      if (url.pathname === '/raster') return send(await raster(url.searchParams), 200, 'image/png')
+      if (url.pathname === '/wms/catalog') return send(publicCatalog(await getCatalog()))
       return serveStatic(url.pathname, send)
     } catch (e) {
       send({ error: e.message }, 400)
     }
   })
-  .listen(port, '127.0.0.1', () => console.log('EarthMaps Explorer  ' + origin))
+  .listen(port, '127.0.0.1', () => {
+    console.log('EarthMaps Explorer  ' + origin)
+    // Start loading the WMS catalog now; the first build reads ~140 MB from Zeus.
+    getCatalog().then(
+      (catalog) => console.log(`WMS catalog: ${catalog.layers.length} layers`),
+      (e) => console.error('WMS catalog unavailable: ' + e.message),
+    )
+  })

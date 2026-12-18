@@ -1,0 +1,269 @@
+// WMS layer catalog for SNAP's GeoServer and Rasdaman (Zeus) servers.
+//
+// The server reads both GetCapabilities documents, keeps a compact catalog
+// (cached on disk for a day, since Zeus's document is ~140 MB), serves it to
+// the browser, and validates the map layers a selection asks for. The browser
+// then requests map tiles straight from the WMS servers in EPSG:3338.
+//
+// Two findings about these servers shape the catalog:
+//  - Zeus draws a usable picture only through a named style. Its styles are
+//    rasql presets that fix the slice (era, model, scenario) and colour map, so
+//    dimension parameters are ignored. Layers without styles come back as raw,
+//    near-black values, so they are left out.
+//  - Zeus renders EPSG:3857 transposed, so the map uses EPSG:3338 (Alaska Albers).
+
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { XMLParser } from 'fast-xml-parser'
+
+export const sources = {
+  geoserver: { label: 'GeoServer', url: 'https://gs.earthmaps.io/geoserver/wms' },
+  rasdaman: { label: 'Rasdaman (Zeus)', url: 'https://zeus.snap.uaf.edu/rasdaman/ows' },
+}
+
+export const MAX_LAYERS = 4
+export const DEFAULT_OPACITY = 0.75
+
+const CACHE_FILE = '.cache/wms-catalog.json'
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000
+const FETCH_TIMEOUT_MS = 180_000
+const MAX_DIMENSION_VALUES = 1000
+const MAX_LEGEND_ENTRIES = 24
+
+// ---------------------------------------------------------------------------
+// Capabilities -> compact layer entries
+// ---------------------------------------------------------------------------
+
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '',
+  removeNSPrefix: true,
+  parseTagValue: false,
+  parseAttributeValue: false,
+  isArray: (name) => ['Layer', 'Style', 'Dimension'].includes(name),
+})
+
+/** Text of an element that may also carry attributes. */
+const text = (node) => (node && typeof node === 'object' ? node['#text'] : node) ?? ''
+
+/** Plain-language part of an abstract, without embedded rasdaman/OWS XML. */
+function cleanAbstract(raw) {
+  return String(text(raw))
+    .replace(/<rasdaman>[\s\S]*?<\/rasdaman>/g, '')
+    .replace(/<(\w+:)?AdditionalParameters[\s\S]*?<\/(\w+:)?AdditionalParameters>/g, '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Legend swatches from a rasdaman style's ColorTableDefinition, if present. */
+function colorTableLegend(rawAbstract) {
+  const match = /<ColorTableDefinition>([\s\S]*?)<\/ColorTableDefinition>/.exec(String(text(rawAbstract)))
+  if (!match) return null
+  try {
+    const { type, colorTable } = JSON.parse(match[1])
+    const entries = Object.entries(colorTable)
+      .filter(([, rgba]) => rgba[3] > 0) // skip transparent no-data entries
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([value, [r, g, b, a]]) => ({ value, color: `rgba(${r},${g},${b},${(a / 255).toFixed(2)})` }))
+    return entries.length ? { type, entries: entries.slice(0, MAX_LEGEND_ENTRIES) } : null
+  } catch {
+    return null
+  }
+}
+
+function styleEntry(style) {
+  return {
+    name: text(style.Name),
+    title: text(style.Title),
+    description: cleanAbstract(style.Abstract).slice(0, 200),
+    legendUrl: style.LegendURL?.OnlineResource?.href || null,
+    colorTable: colorTableLegend(style.Abstract),
+  }
+}
+
+function dimensionEntry(dimension) {
+  const raw = String(text(dimension)).trim()
+  // Interval syntax (start/end/period) isn't offered as a picker.
+  if (!raw || raw.includes('/')) return null
+  const values = raw.split(',').map((v) => v.trim().replace(/^"|"$/g, ''))
+  if (values.length > MAX_DIMENSION_VALUES) return null
+  const fallback = values[0]
+  const defaultValue = values.includes(dimension.default) ? dimension.default : fallback
+  return { name: dimension.name, units: dimension.units || '', default: defaultValue, values }
+}
+
+/** Every named layer, depth first (layers can nest inside group layers). */
+function namedLayers(layers, found = []) {
+  for (const layer of layers || []) {
+    if (layer.Name) found.push(layer)
+    namedLayers(layer.Layer, found)
+  }
+  return found
+}
+
+/** Parse one GetCapabilities document into catalog entries for `sourceId`. */
+export function parseCapabilities(xml, sourceId) {
+  const capability = parser.parse(xml).WMS_Capabilities?.Capability
+  if (!capability) throw Error('Not a WMS 1.3.0 capabilities document')
+
+  const entries = []
+  for (const layer of namedLayers(capability.Layer)) {
+    const styles = (layer.Style || []).map(styleEntry).filter((s) => s.name)
+    if (sourceId === 'rasdaman' && !styles.length) continue // renders raw values; see top of file
+
+    const name = text(layer.Name)
+    // Rasdaman styles fix the slice, so its dimension parameters have no effect.
+    const dims = sourceId === 'rasdaman' ? [] : (layer.Dimension || []).map(dimensionEntry).filter(Boolean)
+    const title = text(layer.Title)
+
+    entries.push({
+      id: sourceId + ':' + name,
+      source: sourceId,
+      name,
+      title: title && title !== name ? title : name.replace(/_/g, ' '),
+      abstract: cleanAbstract(layer.Abstract).slice(0, 400),
+      styles,
+      dims,
+    })
+  }
+  return entries
+}
+
+// ---------------------------------------------------------------------------
+// Fetching and caching
+// ---------------------------------------------------------------------------
+
+async function fetchCapabilities(sourceId) {
+  const url = sources[sourceId].url + '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities'
+  const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+  if (!response.ok) throw Error(`${sources[sourceId].label} returned HTTP ${response.status}`)
+  return parseCapabilities(await response.text(), sourceId)
+}
+
+function readCache() {
+  if (!existsSync(CACHE_FILE)) return null
+  try {
+    return JSON.parse(readFileSync(CACHE_FILE, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Fetch both servers. A source that fails keeps its layers from `previous`
+ * (if any), so one server being down doesn't empty the catalog.
+ */
+async function buildCatalog(previous) {
+  const ids = Object.keys(sources)
+  const results = await Promise.allSettled(ids.map(fetchCapabilities))
+  const layers = []
+  const errors = {}
+
+  results.forEach((result, i) => {
+    const id = ids[i]
+    if (result.status === 'fulfilled') {
+      layers.push(...result.value)
+    } else {
+      errors[id] = result.reason.message
+      layers.push(...(previous?.layers || []).filter((l) => l.source === id))
+    }
+  })
+
+  const catalog = { fetchedAt: new Date().toISOString(), errors, layers }
+  if (!Object.keys(errors).length || !previous) {
+    mkdirSync('.cache', { recursive: true })
+    writeFileSync(CACHE_FILE, JSON.stringify(catalog))
+  }
+  return catalog
+}
+
+let current = null // the catalog in memory
+let loading = null // the pending build, if any
+
+/** The catalog, loading or refreshing it when missing or older than a day. */
+export async function getCatalog() {
+  current ??= readCache()
+  const stale = !current || Date.now() - Date.parse(current.fetchedAt) > CACHE_TTL_MS
+  if (stale && !loading) {
+    loading = buildCatalog(current).finally(() => (loading = null))
+    loading.then((catalog) => (current = catalog)).catch(() => {})
+  }
+  // Serve a stale catalog immediately; only wait when there is nothing yet.
+  return current || loading
+}
+
+/** Shape sent to the browser. */
+export function publicCatalog(catalog) {
+  return {
+    sources,
+    maxLayers: MAX_LAYERS,
+    defaultOpacity: DEFAULT_OPACITY,
+    fetchedAt: catalog.fetchedAt,
+    errors: catalog.errors,
+    layers: catalog.layers,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Validating a selection's map layers
+// ---------------------------------------------------------------------------
+
+/**
+ * Check `layers` ([{id, style, dims, opacity}]) against the catalog and
+ * return a clean copy with defaults filled in. Throws a user-facing Error.
+ */
+export function validateLayers(layers, catalog) {
+  if (layers === undefined || layers === null) return []
+  if (!Array.isArray(layers) || layers.length > MAX_LAYERS) {
+    throw Error(`Choose up to ${MAX_LAYERS} map layers.`)
+  }
+
+  const byId = new Map(catalog.layers.map((entry) => [entry.id, entry]))
+  const seen = new Set()
+
+  return layers.map((layer) => {
+    const entry = byId.get(layer?.id)
+    if (!entry) throw Error(`Unknown map layer "${String(layer?.id).slice(0, 120)}". Use the layer search on the map.`)
+    if (seen.has(entry.id)) throw Error('Each map layer can only be added once.')
+    seen.add(entry.id)
+
+    const style = layer.style || entry.styles[0]?.name || ''
+    if (style && !entry.styles.some((s) => s.name === style)) {
+      throw Error(`Layer "${entry.title}" has no style "${String(style).slice(0, 120)}".`)
+    }
+
+    const dims = {}
+    for (const dim of entry.dims) {
+      const value = layer.dims?.[dim.name] === undefined ? dim.default : String(layer.dims[dim.name])
+      if (!dim.values.includes(value)) {
+        throw Error(`Layer "${entry.title}" has no ${dim.name} "${value.slice(0, 60)}".`)
+      }
+      dims[dim.name] = value
+    }
+
+    const opacity = Number.isFinite(layer.opacity) ? Math.min(1, Math.max(0.1, layer.opacity)) : DEFAULT_OPACITY
+    return { id: entry.id, style, dims, opacity }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Compact index for Claude's system prompt
+// ---------------------------------------------------------------------------
+
+/** One line per layer: id, title, then its styles or dimension values. */
+export function promptIndex(catalog) {
+  return catalog.layers
+    .map((entry) => {
+      let line = entry.id + ' | ' + entry.title
+      if (entry.source === 'rasdaman') {
+        const styles = entry.styles.map((s) => (s.description ? `${s.name} (${s.description.slice(0, 70)})` : s.name))
+        line += ' | styles: ' + styles.join('; ')
+      }
+      for (const dim of entry.dims) {
+        const values = dim.values.length > 12 ? [dim.values[0], '…', dim.values.at(-1)] : dim.values
+        line += ` | ${dim.name}: ${values.join(', ')}`
+      }
+      return line
+    })
+    .join('\n')
+}

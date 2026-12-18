@@ -30,4 +30,5 @@ Thumbs.db
 # Claude Code local settings
 .claude/settings.local.json
 
+# Build output (run `npm run build`)
 dist/
