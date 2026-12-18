@@ -2,7 +2,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import Chart from 'chart.js/auto'
-import { variables } from '../../climate.mjs'
+import { displayUnit, unitLabel, formatValue } from '../../climate.mjs'
 import { palette } from '../constants.js'
 
 const props = defineProps({
@@ -28,8 +28,6 @@ const modelCount = computed(() => Math.max(0, ...props.rows.map((row) => row.spr
 
 const canvas = ref()
 let chart
-
-const unitLabel = () => variables[props.selection.variable][1]
 
 /**
  * Chart.js datasets: per series, an optional band (lowest model, then highest
@@ -70,9 +68,10 @@ function datasets() {
 function tooltipLabel(item) {
   const row = props.rows[item.dataset.row]
   const i = item.dataIndex
-  let text = `${item.dataset.label}: ${item.formattedValue} ${unitLabel()}`
+  const p = props.selection
+  let text = `${item.dataset.label}: ${formatValue(item.raw, p)} ${displayUnit(p)}`
   if (showRange.value && row.spread && row.spread.low[i] !== null) {
-    text += ` (models ${row.spread.low[i]}–${row.spread.high[i]})`
+    text += ` (models ${formatValue(row.spread.low[i], p)} to ${formatValue(row.spread.high[i], p)})`
   }
   return text
 }
@@ -91,7 +90,11 @@ onMounted(() => {
       },
       scales: {
         x: { grid: { display: false }, ticks: { maxTicksLimit: 7 } },
-        y: { title: { display: true, text: unitLabel() }, grid: { color: '#ededed' } },
+        y: {
+          title: { display: true, text: unitLabel(props.selection) },
+          // In change mode, a darker line marks zero: no change from the baseline.
+          grid: { color: (ctx) => (props.selection.baseline && ctx.tick?.value === 0 ? '#8a8a8a' : '#ededed') },
+        },
       },
     },
   })
@@ -103,7 +106,7 @@ watch(
   () => {
     chart.data.labels = [...props.years]
     chart.data.datasets = datasets()
-    chart.options.scales.y.title.text = unitLabel()
+    chart.options.scales.y.title.text = unitLabel(props.selection)
     chart.update()
   },
 )

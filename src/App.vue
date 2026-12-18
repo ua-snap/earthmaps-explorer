@@ -6,7 +6,20 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import places from '../data/places.json'
-import { initial, variables, pointPlace, placeCoords, placeLabel, MAX_PLACES } from '../climate.mjs'
+import {
+  initial,
+  variables,
+  pointPlace,
+  placeCoords,
+  placeLabel,
+  MAX_PLACES,
+  displayUnit,
+  unitLabel,
+  formatValue,
+  hasUsUnit,
+  unitSystems,
+  baselineLabel,
+} from '../climate.mjs'
 import { unpack } from './a2ui.js'
 import { months, palette, panelTitles, yearsOf } from './constants.js'
 import ManualControls from './components/ManualControls.vue'
@@ -34,16 +47,23 @@ const wire = ref([]) // raw A2UI messages, shown in the "Inspect" panel
 /** The selection actually shown (may differ from `selection` while editing). */
 const shown = computed(() => surface.value?.selection || initial)
 const years = computed(() => yearsOf(shown.value))
-const unit = computed(() => variables[shown.value.variable][1])
+const unit = computed(() => displayUnit(shown.value))
 
-/** Period mean per series, for the stat cards. */
+/** Period mean (or mean change from the baseline) per series, for the stat cards. */
 const summary = computed(() =>
   surface.value?.series.map((row) => {
     const present = row.values.filter(Number.isFinite)
-    const mean = present.length ? (present.reduce((a, b) => a + b) / present.length).toFixed(1) : '—'
-    return { ...row, mean, count: present.length }
+    const mean = present.length ? present.reduce((a, b) => a + b) / present.length : null
+    return { ...row, mean: formatValue(mean, shown.value), count: present.length }
   }),
 )
+
+/** Switch units or change mode for what is on screen (also applies pending manual edits). */
+function setDisplay(change) {
+  if (Object.entries(change).every(([key, value]) => shown.value[key] === value)) return
+  Object.assign(selection.value, change)
+  load()
+}
 
 // The plain-language summary: computed text first, then Claude's checked wording if it arrives.
 const summaryText = ref('')
@@ -133,7 +153,7 @@ function resetDemo() {
 function downloadCsv() {
   const { month, model, variable } = shown.value
   const rows = surface.value.series
-  const header = ['Year', ...rows.map((r) => `${r.label} ${months[month]} ${model} ${unit.value}`)]
+  const header = ['Year', ...rows.map((r) => `${r.label} ${months[month]} ${model} ${unitLabel(shown.value)}`)]
   const body = years.value.map((year, i) => [year, ...rows.map((r) => r.values[i] ?? '')])
   const quote = (cell) => '"' + String(cell).replaceAll('"', '""') + '"'
   const text = [header, ...body].map((row) => row.map(quote).join(',')).join('\n')
@@ -207,9 +227,30 @@ onMounted(resetDemo)
           <h2>
             {{ variables[shown.variable][0] }} <span>in {{ months[shown.month] }}</span>
           </h2>
-          <p class="note">{{ shown.model }} model · {{ shown.start }}–{{ shown.end }} · {{ unit }}</p>
+          <p class="note">{{ shown.model }} model · {{ shown.start }}–{{ shown.end }} · {{ unitLabel(shown) }}</p>
         </div>
-        <button class="light" @click="downloadCsv">Download CSV</button>
+        <div class="view-switches">
+          <div v-if="hasUsUnit(shown.variable)" class="segmented" role="group" aria-label="Units">
+            <button
+              v-for="system in unitSystems"
+              :key="system"
+              :aria-pressed="shown.units === system"
+              :disabled="busy"
+              @click="setDisplay({ units: system })"
+            >
+              {{ displayUnit({ ...shown, units: system }) }}
+            </button>
+          </div>
+          <div class="segmented" role="group" aria-label="Values or change from the baseline">
+            <button :aria-pressed="!shown.baseline" :disabled="busy" @click="setDisplay({ baseline: false })">
+              Values
+            </button>
+            <button :aria-pressed="shown.baseline" :disabled="busy" @click="setDisplay({ baseline: true })">
+              Change from {{ baselineLabel }}
+            </button>
+          </div>
+          <button class="light" @click="downloadCsv">Download CSV</button>
+        </div>
       </div>
 
       <section v-if="summaryText" class="summary" aria-live="polite">
@@ -223,7 +264,11 @@ onMounted(resetDemo)
           <strong
             >{{ row.mean }}<small> {{ unit }}</small></strong
           >
-          <span>Period mean · {{ row.count }} of {{ years.length }} years</span>
+          <span v-if="shown.baseline">
+            Mean change from {{ baselineLabel }} average of {{ row.baseline.toFixed(1) }} {{ unit }} ·
+            {{ row.count }} of {{ years.length }} years
+          </span>
+          <span v-else>Period mean · {{ row.count }} of {{ years.length }} years</span>
         </div>
       </div>
 
@@ -240,6 +285,14 @@ onMounted(resetDemo)
         <p v-for="(source, i) in surface.sources" :key="i">
           <a :href="source.url" target="_blank" rel="noreferrer">{{ source.source }}</a>
           · {{ placeLabel(shown.places[i]) }} ({{ placeCoords(shown.places[i], places).join(', ') }})
+          <template v-if="source.baselineUrl">
+            · <a :href="source.baselineUrl" target="_blank" rel="noreferrer">{{ baselineLabel }} baseline</a>
+          </template>
+        </p>
+        <p v-if="shown.baseline">
+          Change mode subtracts each series' own {{ baselineLabel }} average from the modelled historical run (same
+          model, month and place, at least 20 complete years). The model range measures each model from its own
+          baseline.
         </p>
         <p>
           <a href="https://earthmaps.io/cmip6/">CMIP6 documentation</a> ·

@@ -10,7 +10,7 @@
 //  - The nearest community from data/places.json.
 
 import proj4 from 'proj4'
-import { series, checkPoint } from './climate.mjs'
+import { series, checkPoint, BASELINE, baselineLabel } from './climate.mjs'
 
 export { checkPoint } // re-exported for server.mjs
 import { sources } from './wms.mjs'
@@ -68,11 +68,21 @@ export function nearestPlace(point, places) {
 // CMIP6 series from EarthMaps
 // ---------------------------------------------------------------------------
 
+const cmip6Url = (point, p, start, end) =>
+  `https://earthmaps.io/cmip6/point/${point.lat}/${point.lon}/${start}/${end}?vars=${p.variable}`
+
 async function cmip6AtPoint(point, p) {
-  const url = `https://earthmaps.io/cmip6/point/${point.lat}/${point.lon}/${p.start}/${p.end}?vars=${p.variable}`
+  const url = cmip6Url(point, p, p.start, p.end)
   try {
-    const raw = await cachedFetch(url, (r) => r.json(), EARTHMAPS_TIMEOUT_MS)
-    const rows = p.scenarios.map((s) => series(raw, p, 'Point', s))
+    const fetchJson = (address) => cachedFetch(address, (r) => r.json(), EARTHMAPS_TIMEOUT_MS)
+    const [raw, baselineRaw] = await Promise.all([
+      fetchJson(url),
+      p.baseline ? fetchJson(cmip6Url(point, p, BASELINE.start, BASELINE.end)) : null,
+    ])
+    const rows = p.scenarios.map((s) => series(raw, p, 'Point', s, baselineRaw))
+    if (p.baseline && rows.some((row) => row.baseline === null)) {
+      return { url, rows: [], error: `No ${baselineLabel} baseline for this model here.` }
+    }
     if (!rows.some((row) => row.values.some((v) => v !== null))) {
       return { url, rows: [], error: 'No CMIP6 values for this selection here.' }
     }

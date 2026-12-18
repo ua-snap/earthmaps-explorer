@@ -341,6 +341,38 @@ summary {
   color: var(--text);
   white-space: nowrap;
 }
+.view-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.segmented button {
+  border: 0;
+  border-radius: 0;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.85rem;
+  background: white;
+}
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--violet);
+  color: white;
+}
+.table-unit {
+  margin: 0 0 0.4rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
 .summary {
   margin: 0 0 1.25rem;
   padding: 1rem 1.25rem;

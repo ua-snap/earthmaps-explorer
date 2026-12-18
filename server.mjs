@@ -18,7 +18,19 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { resolve, extname } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { initial, validate, series, messages, variables, models, scenarios, views, placeCoords } from './climate.mjs'
+import {
+  initial,
+  validate,
+  series,
+  messages,
+  variables,
+  models,
+  scenarios,
+  views,
+  placeCoords,
+  BASELINE,
+  baselineLabel,
+} from './climate.mjs'
 import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } from './wms.mjs'
 import { checkPoint, explorePoint } from './point.mjs'
 import { summaryFacts, summaryText, summarySystemPrompt, summaryPrompt, checkedSummary } from './summary.mjs'
@@ -64,6 +76,8 @@ function systemPrompt(previous, catalog) {
     `Historical 1950-2014, projected 2015-2100.`,
     `Integers start/end inclusive at most 61 years, month 1-12 or 0 for average of all twelve monthly values.`,
     `Default July 2030-2050 SSP585 for unspecified projected temperature.`,
+    `"units" is "metric" or "us" (°F, mph, inches); keep the previous units unless asked.`,
+    `"baseline" true shows each series as change from its own ${baselineLabel} modelled historical average; use it for "change", "warming since" or "compared with the past"; keep the previous value unless asked.`,
     `For unsupported questions, seasons, metrics or ambiguity return {"clarify":"short helpful clarification"}.`,
     `Never fabricate data or execute tools.`,
     ...layerInstructions(catalog),
@@ -158,16 +172,25 @@ function earthmapsUrl(place, p) {
   return `https://earthmaps.io/cmip6/point/${lat}/${lonText}/${p.start}/${p.end}?vars=${p.variable}`
 }
 
-/** Bundled responses exist for Fairbanks and Anchorage, mean temperature, 2030–2050. */
-function hasBundledData(place, p) {
-  return ['Fairbanks', 'Anchorage'].includes(place) && p.start >= 2030 && p.end <= 2050 && p.variable === 'tas'
+// Bundled EarthMaps responses (mean temperature) for the offline demo: the
+// July 2030–2050 comparison and the 1981–2010 baseline for change mode.
+const BUNDLED_PLACES = ['Fairbanks', 'Anchorage']
+const BUNDLED_RANGES = [
+  { start: 2030, end: 2050, file: (place) => `data/${place}.json` },
+  { start: BASELINE.start, end: BASELINE.end, file: (place) => `data/${place}-${BASELINE.start}-${BASELINE.end}.json` },
+]
+
+/** The bundled range covering this request, if any. */
+function bundledRange(place, p) {
+  if (!BUNDLED_PLACES.includes(place) || p.variable !== 'tas') return null
+  return BUNDLED_RANGES.find((range) => p.start >= range.start && p.end <= range.end) || null
 }
 
-function loadBundled(place, p, url) {
+function loadBundled(place, p, url, range) {
   return {
-    raw: JSON.parse(readFileSync('data/' + place + '.json')),
+    raw: JSON.parse(readFileSync(range.file(place))),
     source: 'Bundled EarthMaps',
-    url: url.replace(`/${p.start}/${p.end}?`, '/2030/2050?'),
+    url: url.replace(`/${p.start}/${p.end}?`, `/${range.start}/${range.end}?`),
   }
 }
 
@@ -177,9 +200,9 @@ function loadBundled(place, p, url) {
  */
 async function getData(place, p, preferSaved) {
   const url = earthmapsUrl(place, p)
-  const bundled = hasBundledData(place, p)
+  const bundled = bundledRange(place, p)
 
-  if (bundled && preferSaved) return loadBundled(place, p, url)
+  if (bundled && preferSaved) return loadBundled(place, p, url, bundled)
   if (dataCache.has(url)) return { raw: dataCache.get(url), source: 'Session cache', url }
 
   try {
@@ -192,7 +215,7 @@ async function getData(place, p, preferSaved) {
     dataCache.set(url, raw)
     return { raw, source: 'Live EarthMaps', url }
   } catch {
-    if (bundled) return loadBundled(place, p, url)
+    if (bundled) return loadBundled(place, p, url, bundled)
     throw Error('EarthMaps could not return data for ' + place + '. Try the saved July comparison.')
   }
 }
@@ -238,15 +261,26 @@ async function answer(body) {
   }
 
   const preferSaved = body.saved || preferSavedByDefault
-  const results = await Promise.all(p.places.map((place) => getData(place, p, preferSaved)))
+  const baselineYears = { ...p, ...BASELINE }
+  const [results, baselines] = await Promise.all([
+    Promise.all(p.places.map((place) => getData(place, p, preferSaved))),
+    p.baseline ? Promise.all(p.places.map((place) => getData(place, baselineYears, preferSaved))) : [],
+  ])
 
   // One series per place × scenario, place-major (the front end's colours rely on this order).
-  const rows = results.flatMap(({ raw }, i) => p.scenarios.map((s) => series(raw, p, p.places[i], s)))
+  const rows = results.flatMap(({ raw }, i) =>
+    p.scenarios.map((s) => series(raw, p, p.places[i], s, baselines[i]?.raw)),
+  )
+  if (p.baseline && rows.some((row) => row.baseline === null)) {
+    throw Error(
+      `EarthMaps has no ${baselineLabel} baseline for ${p.model} here. Try the Ensemble or turn off change mode.`,
+    )
+  }
   if (!rows.some((row) => row.values.some((v) => v !== null))) {
     throw Error('No complete values for this combination. Try another model, variable or scenario.')
   }
 
-  const sources = results.map(({ url, source }) => ({ url, source }))
+  const sources = results.map(({ url, source }, i) => ({ url, source, baselineUrl: baselines[i]?.url }))
   const summary = storeSummary(summaryFacts(rows, p), question)
   return messages(p, { selection: p, series: rows, sources, summary })
 }

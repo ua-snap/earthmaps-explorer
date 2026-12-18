@@ -5,7 +5,7 @@
 -->
 <script setup>
 import { computed } from 'vue'
-import { variables, pointPlace, MAX_PLACES } from '../../climate.mjs'
+import { variables, pointPlace, MAX_PLACES, displayUnit, formatValue } from '../../climate.mjs'
 
 const props = defineProps({
   point: Object, // {lat, lon, loading, error, data} or null
@@ -33,7 +33,7 @@ const addState = computed(() => {
   return { ok: true }
 })
 
-const unit = computed(() => variables[props.selection.variable][1])
+const unit = computed(() => displayUnit(props.selection))
 const yearIndex = computed(() => props.year - props.selection.start)
 const rows = computed(() => props.point?.data?.cmip6.rows || [])
 
@@ -106,7 +106,7 @@ const coords = (p) =>
           <ul class="point-values">
             <li v-for="(row, i) in rows" :key="row.scenario">
               <span :style="{ color: POINT_COLORS[i] }">{{ row.scenario.toUpperCase() }}</span>
-              <span>{{ format(row.values[yearIndex]) }} {{ unit }} in {{ year }}</span>
+              <span>{{ formatValue(row.values[yearIndex], selection) }} {{ unit }} in {{ year }}</span>
             </li>
           </ul>
           <p class="note">

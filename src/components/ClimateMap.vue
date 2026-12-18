@@ -9,7 +9,7 @@ import { ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
 import L from 'leaflet'
 import alaska from '../../data/alaska.json'
 import places from '../../data/places.json'
-import { variables, placeCoords, placeLabel } from '../../climate.mjs'
+import { placeCoords, placeLabel, displayUnit, formatValue } from '../../climate.mjs'
 import { palette } from '../constants.js'
 import { crs, basemapLayer } from '../map/alaska.js'
 import { loadCatalog, createWmsLayer, wmsOptions } from '../wms.js'
@@ -43,11 +43,11 @@ const drawn = new Map() // layer id -> {leaflet, paramsKey}
 
 /** Tooltip text: "Fairbanks · SSP585 · 16.3 °C / SSP245 · 15.1 °C". */
 function markerLabel(place) {
-  const { start, variable } = props.selection
-  const unit = variables[variable][1]
+  const p = props.selection
+  const unit = displayUnit(p)
   const values = props.rows
     .filter((row) => row.place === place)
-    .map((row) => row.scenario.toUpperCase() + ' · ' + (row.values[year.value - start] ?? '—') + ' ' + unit)
+    .map((row) => row.scenario.toUpperCase() + ' · ' + formatValue(row.values[year.value - p.start], p) + ' ' + unit)
   return placeLabel(place) + ' · ' + values.join(' / ')
 }
 

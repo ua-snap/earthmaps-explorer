@@ -5,7 +5,7 @@
 // facts from summaryFacts(), and its text is used only if every number in it
 // appears in those facts (numbersFromFacts). Otherwise the template stays.
 
-import { variables, months, placeLabel, parsePointPlace } from './climate.mjs'
+import { variables, months, placeLabel, parsePointPlace, displayUnit, baselineLabel } from './climate.mjs'
 
 const MIN_WINDOW_YEARS = 1
 const MAX_WINDOW_YEARS = 10
@@ -54,8 +54,10 @@ const scenarioLabel = (scenario) => (scenario === 'historical' ? 'the historical
  */
 export function summaryFacts(rows, selection) {
   const { start, end, month, model, variable } = selection
-  const [label, unit] = variables[variable]
-  const format = formatter(unit)
+  const label = variables[variable][0]
+  const format = formatter(displayUnit(selection))
+  // In change mode the values are changes from a baseline, so levels carry a sign too.
+  const level = selection.baseline ? format.signed : format.value
   const years = Array.from({ length: end - start + 1 }, (_, i) => start + i)
   // Compare the first and last quarter of the period (1 to 10 years each).
   const width = Math.min(MAX_WINDOW_YEARS, Math.max(MIN_WINDOW_YEARS, Math.floor(years.length / 4)))
@@ -79,15 +81,16 @@ export function summaryFacts(rows, selection) {
     return {
       ...fact,
       enoughData: true,
-      periodAverage: format.value(mean(present.map(([, v]) => v))),
-      early: { years: span(early.years), average: format.value(early.mean) },
-      late: { years: span(late.years), average: format.value(late.mean) },
+      ...(selection.baseline && { baselineAverage: format.value(row.baseline) }),
+      periodAverage: level(mean(present.map(([, v]) => v))),
+      early: { years: span(early.years), average: level(early.mean) },
+      late: { years: span(late.years), average: level(late.mean) },
       direction: format.signed(change).startsWith('+') ? 'up' : format.signed(change).startsWith('-') ? 'down' : 'flat',
       change: format.signed(change),
       changeSize: format.plain(change),
       trendPerDecade: slope === null ? null : format.signed(slope * 10),
-      highest: { year: high[0], value: format.value(high[1]) },
-      lowest: { year: low[0], value: format.value(low[1]) },
+      highest: { year: high[0], value: level(high[1]) },
+      lowest: { year: low[0], value: level(low[1]) },
     }
   })
 
@@ -97,6 +100,11 @@ export function summaryFacts(rows, selection) {
       : `annual ${label.startsWith('Mean ') ? '' : 'average '}${label.toLowerCase()}`, // month 0: mean of all twelve months
     model: model === 'Ensemble' ? 'the CMIP6 model ensemble' : `the ${model} CMIP6 model`,
     period: span([start, end]),
+    // Change mode: every level above is a change from the series' own baseline average.
+    ...(selection.baseline && {
+      changeFrom: `the ${baselineLabel} modelled historical average`,
+      baselineYears: baselineLabel,
+    }),
     series,
   }
 }
@@ -108,6 +116,10 @@ export function summaryText(facts) {
     const past = s.scenario === 'the historical run'
     const where = capitalize(past ? `${s.where}, in ${s.scenario},` : `${s.where} under ${s.scenario},`)
     const trend = s.trendPerDecade ? ` (a trend of ${s.trendPerDecade} per decade)` : ''
+    if (facts.changeFrom) {
+      const verb = past ? 'averaged' : 'is projected to average'
+      return `${where} ${facts.measure} ${verb} ${s.early.average} in ${s.early.years} and ${s.late.average} in ${s.late.years} compared with its ${facts.baselineYears} average of ${s.baselineAverage}${trend}.`
+    }
     if (s.direction === 'flat') {
       const verb = past ? 'stayed' : 'is projected to stay'
       return `${where} ${facts.measure} ${verb} near ${s.periodAverage}, averaging ${s.early.average} in ${s.early.years} and ${s.late.average} in ${s.late.years}${trend}.`
@@ -122,7 +134,8 @@ export function summaryText(facts) {
   const compared = facts.series.filter((s) => s.scenario === firstScenario && s.enoughData)
   if (compared.length > 1) {
     const list = compared.map((s) => `${s.place} ${s.periodAverage}`)
-    sentences.push(`Over ${facts.period}, the average is ${list.slice(0, -1).join(', ')} and ${list.at(-1)}.`)
+    const what = facts.changeFrom ? 'average change' : 'average'
+    sentences.push(`Over ${facts.period}, the ${what} is ${list.slice(0, -1).join(', ')} and ${list.at(-1)}.`)
   }
   sentences.push(`Values are from ${facts.model}.`)
   return sentences.join(' ')

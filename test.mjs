@@ -298,3 +298,53 @@ test('the Ensemble series carries the range across individual models', () => {
   assert.equal(real.spread.models, 12)
   assert.ok(real.values.every((v, i) => real.spread.low[i] <= v && v <= real.spread.high[i]))
 })
+
+test('units and change from the 1981–2010 baseline', async () => {
+  const { summaryFacts, summaryText } = await import('./summary.mjs')
+  const { displayUnit, formatValue } = await import('./climate.mjs')
+  const july = (year, value) => ({ [`${year}-07`]: { tas: value } })
+  const baselineYears = (value) => Object.assign({}, ...Array.from({ length: 30 }, (_, i) => july(1981 + i, value)))
+  const raw = {
+    Ensemble: { ssp585: july(2050, 15) },
+    A: { ssp585: july(2050, 13) },
+    B: { ssp585: july(2050, 20) },
+    C: { ssp585: july(2050, 16) },
+  }
+  // Model B runs warm overall: measured from its own baseline, its change is ordinary.
+  const baselineRaw = {
+    Ensemble: { historical: baselineYears(12) },
+    A: { historical: baselineYears(11) },
+    B: { historical: baselineYears(18) },
+    C: { historical: baselineYears(12.5) },
+  }
+  const p = { ...initial, start: 2050, end: 2050, month: 7 }
+  const row = (options) => series(raw, { ...p, ...options }, 'Fairbanks', 'ssp585', baselineRaw)
+
+  assert.deepEqual(row({ units: 'us' }).values, [59]) // 15 °C
+  assert.deepEqual(row({ baseline: true }), {
+    ...row({ baseline: true }),
+    values: [3],
+    baseline: 12,
+    spread: { models: 3, low: [2], high: [3.5] }, // per-model changes: 2, 2, 3.5
+  })
+  const usChange = row({ units: 'us', baseline: true })
+  assert.deepEqual([usChange.values, usChange.baseline], [[5.4], 53.6]) // a change has no +32 offset
+  assert.equal(displayUnit({ ...p, units: 'us' }), '°F')
+  assert.equal(displayUnit({ ...p, variable: 'clt', units: 'us' }), '%') // no US unit: unchanged
+  assert.equal(formatValue(5.4, { baseline: true }), '+5.4')
+  assert.equal(formatValue(-0.04, { baseline: true }), '0.0') // no "-0.0"
+  assert.equal(formatValue(0.04, { baseline: true }), '0.0') // no "+0.0"
+
+  // Too few baseline years: no baseline, so the server reports it rather than showing values.
+  const shortBaseline = { Ensemble: { historical: july(1990, 12) } }
+  assert.equal(series(raw, { ...p, baseline: true }, 'Fairbanks', 'ssp585', shortBaseline).baseline, null)
+
+  assert.throws(() => validate({ ...initial, units: 'imperial' }, loadData('places')), /Unsupported selection/)
+  assert.throws(() => validate({ ...initial, baseline: 'yes' }, loadData('places')), /Unsupported selection/)
+
+  const changeText = summaryText(summaryFacts([usChange], { ...p, units: 'us', baseline: true }))
+  assert.match(
+    changeText,
+    /projected to average \+5\.4 °F in 2050 and \+5\.4 °F in 2050 compared with its 1981–2010 average of 53\.6 °F/,
+  )
+})

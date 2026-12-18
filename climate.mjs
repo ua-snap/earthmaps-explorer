@@ -48,6 +48,45 @@ export const initial = {
   month: 7, // 1–12, or 0 for the mean of all twelve months
   views: [...views],
   layers: [], // WMS map layers [{id, style, dims, opacity}], checked by wms.mjs validateLayers()
+  units: 'metric', // or 'us': °F, mph, inches
+  baseline: false, // true: show change from each series' BASELINE average
+}
+
+/** Reference period for "change from baseline": modelled historical years, inclusive. */
+export const BASELINE = { start: 1981, end: 2010 }
+export const baselineLabel = `${BASELINE.start}–${BASELINE.end}`
+
+export const unitSystems = ['metric', 'us']
+
+// Metric unit -> [US unit, factor, offset]. The offset applies to absolute values only, not changes.
+const usUnits = { '°C': ['°F', 9 / 5, 32], 'm/s': ['mph', 2.23694, 0], mm: ['in', 1 / 25.4, 0] }
+
+/** The unit values are shown in, e.g. "°F" (variables without a US unit, like %, keep theirs). */
+export function displayUnit(p) {
+  const unit = variables[p.variable][1]
+  return p.units === 'us' && usUnits[unit] ? usUnits[unit][0] : unit
+}
+
+/** Axis or column unit: "°F", or "°F change from 1981–2010" in change mode. */
+export const unitLabel = (p) => displayUnit(p) + (p.baseline ? ` change from ${baselineLabel}` : '')
+
+/** True if the variable has a different US unit (so a °C/°F style switch makes sense). */
+export const hasUsUnit = (variable) => Boolean(usUnits[variables[variable][1]])
+
+/** A metric value in display units; `change` values skip the offset (+32 for °F). */
+function toDisplayUnits(value, p, change) {
+  if (value === null) return null
+  const conversion = p.units === 'us' && usUnits[variables[p.variable][1]]
+  const [, factor, offset] = conversion || [null, 1, 0]
+  return Number((value * factor + (change ? 0 : offset)).toFixed(2))
+}
+
+/** "16.3", or "+2.1" for a change from baseline; "—" when missing. */
+export function formatValue(value, p, digits = 1) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
+  const text = value.toFixed(digits)
+  if (Number(text) === 0) return (0).toFixed(digits) // no "-0.0" or "+0.0"
+  return p.baseline && value > 0 ? '+' + text : text
 }
 
 export const MAX_PLACES = 3
@@ -136,7 +175,9 @@ export function validate(selection, places) {
     isSubsetList(p.views, views, views.length) &&
     isSubsetList(p.scenarios, scenarios, MAX_SCENARIOS) &&
     models.includes(p.model) &&
-    Object.keys(variables).includes(p.variable)
+    Object.keys(variables).includes(p.variable) &&
+    (p.units === undefined || unitSystems.includes(p.units)) &&
+    (p.baseline === undefined || typeof p.baseline === 'boolean')
   if (!valid) {
     throw Error('Unsupported selection. Try one to three Alaska communities or map points and a CMIP6 series.')
   }
@@ -174,15 +215,35 @@ function yearlyValues(byMonth = {}, p) {
 }
 
 const MIN_SPREAD_MODELS = 3 // fewer models in a year: no range shown for it
+const MIN_BASELINE_YEARS = 20 // of the 30 baseline years, for a usable baseline average
+
+/** A model's BASELINE average from a historical response, or null if too few years. */
+function baselineMean(baselineRaw, model, p) {
+  const values = yearlyValues(baselineRaw?.[model]?.historical, { ...p, ...BASELINE }).filter(Number.isFinite)
+  return values.length >= MIN_BASELINE_YEARS ? values.reduce((a, b) => a + b, 0) / values.length : null
+}
+
+/**
+ * One model's yearly values, as changes from its own baseline when p.baseline
+ * (null throughout if it has no baseline). Still in metric units.
+ */
+function modelValues(raw, baselineRaw, model, p, scenario) {
+  const values = yearlyValues(raw[model]?.[scenario], p)
+  if (!p.baseline) return values
+  const base = baselineMean(baselineRaw, model, p)
+  return values.map((v) => (v === null || base === null ? null : v - base))
+}
 
 /**
  * Lowest and highest individual-model value per year, from every model in the
- * response except the Ensemble itself (EarthMaps returns all of them).
+ * response except the Ensemble itself (EarthMaps returns all of them). In
+ * change mode each model is measured from its own baseline, which removes
+ * each model's overall warm or cold bias from the range.
  */
-function modelSpread(raw, p, scenario) {
+function modelSpread(raw, baselineRaw, p, scenario) {
   const members = Object.keys(raw)
     .filter((model) => model !== 'Ensemble')
-    .map((model) => yearlyValues(raw[model]?.[scenario], p))
+    .map((model) => modelValues(raw, baselineRaw, model, p, scenario))
     .filter((values) => values.some(Number.isFinite))
   if (members.length < MIN_SPREAD_MODELS) return null
 
@@ -190,26 +251,31 @@ function modelSpread(raw, p, scenario) {
   const high = []
   for (let i = 0; i <= p.end - p.start; i++) {
     const present = members.map((values) => values[i]).filter(Number.isFinite)
-    low.push(present.length >= MIN_SPREAD_MODELS ? Math.min(...present) : null)
-    high.push(present.length >= MIN_SPREAD_MODELS ? Math.max(...present) : null)
+    const enough = present.length >= MIN_SPREAD_MODELS
+    low.push(enough ? toDisplayUnits(Math.min(...present), p, p.baseline) : null)
+    high.push(enough ? toDisplayUnits(Math.max(...present), p, p.baseline) : null)
   }
   return { models: members.length, low, high }
 }
 
 /**
  * Reduce a raw EarthMaps response ({model: {scenario: {"YYYY-MM": {var: value}}}})
- * to one value per year for a place and scenario. A year is null unless every
- * month it needs is present. Month 0 averages the twelve months equally.
- * For the Ensemble, `spread` adds the range across the individual models.
+ * to one value per year for a place and scenario, in display units. A year is
+ * null unless every month it needs is present. Month 0 averages the twelve
+ * months equally. With p.baseline, values are changes from the model's
+ * BASELINE average, read from `baselineRaw` (a BASELINE-years response), and
+ * `baseline` gives that average. For the Ensemble, `spread` adds the range
+ * across the individual models.
  */
-export function series(raw, p, place, scenario) {
+export function series(raw, p, place, scenario, baselineRaw = null) {
   const row = {
     place,
     scenario,
-    values: yearlyValues(raw[p.model]?.[scenario], p),
+    values: modelValues(raw, baselineRaw, p.model, p, scenario).map((v) => toDisplayUnits(v, p, p.baseline)),
     label: placeLabel(place) + ' · ' + scenario.toUpperCase(),
   }
-  const spread = p.model === 'Ensemble' ? modelSpread(raw, p, scenario) : null
+  if (p.baseline) row.baseline = toDisplayUnits(baselineMean(baselineRaw, p.model, p), p, false)
+  const spread = p.model === 'Ensemble' ? modelSpread(raw, baselineRaw, p, scenario) : null
   return spread ? { ...row, spread } : row
 }
 
