@@ -22,6 +22,9 @@ const props = defineProps({
 const layers = defineModel('layers', { type: Array, default: () => [] })
 
 const SLIDER_DEBOUNCE_MS = 400
+const FIT_PADDING = [65, 55] // px kept clear around the communities (x, y)
+const FIT_MAX_ZOOM = 4
+const START_ZOOM_OFFSET = -1 // open one level wider than the tight fit, to show more of Alaska
 
 const mapElement = ref()
 const year = ref(props.selection.end)
@@ -101,8 +104,17 @@ function dimensionParams(options) {
   return Object.fromEntries(Object.entries(options).filter(([key]) => /^(DIM_|TIME$|ELEVATION$)/.test(key)))
 }
 
+/** Centre on the communities, at the zoom that fits them plus START_ZOOM_OFFSET. */
+function setStartView() {
+  const bounds = L.latLngBounds(props.selection.places.map((place) => places[place]))
+  const padding = L.point(FIT_PADDING).multiplyBy(2) // getBoundsZoom takes the total of both sides
+  const fitZoom = Math.min(map.getBoundsZoom(bounds, false, padding), FIT_MAX_ZOOM)
+  map.setView(bounds.getCenter(), Math.max(0, fitZoom + START_ZOOM_OFFSET))
+}
+
 onMounted(() => {
-  map = L.map(mapElement.value, { crs, scrollWheelZoom: false, attributionControl: true }).setView([63, -150], 1)
+  map = L.map(mapElement.value, { crs, scrollWheelZoom: false, attributionControl: true })
+  setStartView()
 
   // Plain Alaska outline until the first basemap tile arrives (offline fallback).
   const outline = L.geoJSON(alaska, {
@@ -116,10 +128,6 @@ onMounted(() => {
     .addTo(map)
 
   markers = L.layerGroup().addTo(map)
-  map.fitBounds(
-    props.selection.places.map((place) => places[place]),
-    { padding: [65, 55], maxZoom: 4 },
-  )
   drawMarkers()
 
   loadCatalog().then(
