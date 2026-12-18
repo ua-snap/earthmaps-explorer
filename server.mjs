@@ -2,11 +2,13 @@
 //
 //   POST /ask     question + current selection -> A2UI messages (JSON)
 //   POST /point   clicked lat/lon + selection -> values there (see point.mjs)
+//   POST /summary summary id from /ask -> Claude's checked wording (see summary.mjs)
 //   GET  /wms/catalog  WMS layers from SNAP's GeoServer and Rasdaman (see wms.mjs)
 //   GET  /*       static files from dist/
 //
 // Natural-language questions are turned into a selection by the locally
 // authenticated Claude Code CLI; the data itself always comes from EarthMaps.
+// Claude also rewords the summary, whose numbers are computed here.
 
 import http from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
@@ -15,9 +17,11 @@ import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { resolve, extname } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { initial, validate, series, messages, variables, models, scenarios, views, placeCoords } from './climate.mjs'
 import { getCatalog, publicCatalog, validateLayers, promptIndex, MAX_LAYERS } from './wms.mjs'
 import { checkPoint, explorePoint } from './point.mjs'
+import { summaryFacts, summaryText, summarySystemPrompt, summaryPrompt, checkedSummary } from './summary.mjs'
 
 // Resolve data/ and dist/ relative to this file, wherever it is launched from.
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
@@ -32,6 +36,7 @@ const EARTHMAPS_TIMEOUT_MS = 35_000
 const DATA_CACHE_LIMIT = 12
 const MAX_BODY_BYTES = 8192
 const MAX_QUESTION_LENGTH = 600
+const SUMMARY_STORE_LIMIT = 20
 
 const run = promisify(execFile)
 
@@ -81,8 +86,11 @@ function layerInstructions(catalog) {
   ]
 }
 
-/** Run `claude -p` with no tools, no MCP servers and no saved session. */
-async function askClaude(question, previous, catalog) {
+/**
+ * Run `claude -p` with no tools, no MCP servers and no saved session.
+ * Returns execFile's promise, whose `.child` can be killed.
+ */
+function runClaude(system, prompt) {
   // Drop API credentials so the CLI uses the user's own login.
   const env = { ...process.env }
   delete env.ANTHROPIC_API_KEY
@@ -99,9 +107,9 @@ async function askClaude(question, previous, catalog) {
     '{"mcpServers":{}}',
     '--no-session-persistence',
     '--system-prompt',
-    systemPrompt(previous, catalog),
+    system,
     '--',
-    'Climate question: ' + question,
+    prompt,
   ]
 
   const pending = run(process.env.CLAUDE_BIN || 'claude', args, {
@@ -111,14 +119,14 @@ async function askClaude(question, previous, catalog) {
     maxBuffer: 65536,
   })
   pending.child.stdin.end() // otherwise the CLI waits for piped input
-  return (await pending).stdout
+  return pending
 }
 
 /** Ask Claude for a selection object (not yet validated). */
 async function plan(question, previous, catalog) {
   let stdout
   try {
-    stdout = await askClaude(question, previous, catalog)
+    stdout = (await runClaude(systemPrompt(previous, catalog), 'Climate question: ' + question)).stdout
   } catch {
     throw Error(
       'Claude Code unavailable. Check claude auth status and claude -p in your terminal. Manual controls still work.',
@@ -239,7 +247,48 @@ async function answer(body) {
   }
 
   const sources = results.map(({ url, source }) => ({ url, source }))
-  return messages(p, { selection: p, series: rows, sources })
+  const summary = storeSummary(summaryFacts(rows, p), question)
+  return messages(p, { selection: p, series: rows, sources, summary })
+}
+
+// ---------------------------------------------------------------------------
+// /summary: Claude rewords the computed summary
+// ---------------------------------------------------------------------------
+
+// Summary id -> {facts, draft, question, reworded}. The browser only ever sends
+// an id back, so Claude sees nothing but facts computed here.
+const summaries = new Map()
+
+function storeSummary(facts, question) {
+  const id = randomUUID()
+  const draft = summaryText(facts)
+  if (summaries.size >= SUMMARY_STORE_LIMIT) summaries.delete(summaries.keys().next().value)
+  summaries.set(id, { facts, draft, question: question || '' })
+  return { id, text: draft }
+}
+
+let summaryRun = null // the Claude process for the latest /summary; a newer request stops it
+
+async function handleSummary(req, send) {
+  if (!isSameOriginJson(req)) return send({}, 403)
+  const { id } = JSON.parse(await readBody(req))
+  const entry = summaries.get(id)
+  if (!entry) return send({ error: 'Unknown summary' }, 404)
+  if (entry.reworded) return send({ text: entry.reworded })
+
+  summaryRun?.child.kill()
+  const pending = runClaude(summarySystemPrompt, summaryPrompt(entry.facts, entry.draft, entry.question))
+  summaryRun = pending
+  try {
+    const text = checkedSummary((await pending).stdout, entry.facts)
+    if (!text) return send({ error: 'Claude’s wording did not match the computed numbers.' }, 422)
+    entry.reworded = text
+    return send({ text })
+  } catch {
+    return send({ error: 'Claude is unavailable, so the computed summary is shown.' }, 503)
+  } finally {
+    if (summaryRun === pending) summaryRun = null
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -320,6 +369,7 @@ http
       const url = new URL(req.url, origin)
       if (req.method === 'POST' && url.pathname === '/ask') return await handleAsk(req, send)
       if (req.method === 'POST' && url.pathname === '/point') return await handlePoint(req, send)
+      if (req.method === 'POST' && url.pathname === '/summary') return await handleSummary(req, send)
       if (req.method !== 'GET') return send({}, 405)
       if (url.pathname === '/wms/catalog') return send(publicCatalog(await getCatalog()))
       return serveStatic(url.pathname, send)

@@ -45,6 +45,35 @@ const summary = computed(() =>
   }),
 )
 
+// The plain-language summary: computed text first, then Claude's checked wording if it arrives.
+const summaryText = ref('')
+const summaryState = ref('') // 'rewording' | 'claude' | 'computed'
+const summaryNotes = {
+  rewording: 'Computed from the data. Claude is rewording it…',
+  claude: 'Worded by Claude from values computed in code; every number was checked against the data.',
+  computed: 'Computed from the data.',
+}
+let summaryRequest = 0 // ignore answers for views that have since been replaced
+
+async function rewordSummary({ id, text }) {
+  const request = ++summaryRequest
+  summaryText.value = text
+  summaryState.value = 'rewording'
+  try {
+    const response = await fetch('/summary', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
+    const data = await response.json()
+    if (request !== summaryRequest) return
+    if (response.ok) summaryText.value = data.text
+    summaryState.value = response.ok ? 'claude' : 'computed'
+  } catch {
+    if (request === summaryRequest) summaryState.value = 'computed'
+  }
+}
+
 /** Ask the server for a new view. With no question, the manual selection is used as-is. */
 async function load(text = '', saved = false) {
   if (busy.value) return
@@ -65,6 +94,7 @@ async function load(text = '', saved = false) {
     selection.value = JSON.parse(JSON.stringify(shown.value))
     asked.value = text
     question.value = ''
+    if (surface.value.summary) rewordSummary(surface.value.summary)
   } catch (e) {
     error.value = e.message
   } finally {
@@ -181,6 +211,11 @@ onMounted(resetDemo)
         </div>
         <button class="light" @click="downloadCsv">Download CSV</button>
       </div>
+
+      <section v-if="summaryText" class="summary" aria-live="polite">
+        <p>{{ summaryText }}</p>
+        <small class="note">{{ summaryNotes[summaryState] }}</small>
+      </section>
 
       <div class="stats">
         <div v-for="(row, i) in summary" :key="row.label" :style="{ '--series': palette[i] }">

@@ -325,6 +325,20 @@ summary {
   font-weight: 300;
   color: var(--slate);
 }
+.summary {
+  margin: 0 0 1.25rem;
+  padding: 1rem 1.25rem;
+  border-left: 4px solid var(--violet);
+  background: var(--surface);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+.summary p {
+  max-width: 75ch;
+  margin: 0 0 0.4rem;
+  font-size: 1.1rem;
+  font-weight: 300;
+  line-height: 1.6;
+}
 .headline {
   display: flex;
   justify-content: space-between;

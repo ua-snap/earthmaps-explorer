@@ -1,21 +1,6 @@
 // Display-only constants shared by the Vue components.
 
-/** Index 0 is the annual mean (selection.month === 0); 1–12 are calendar months. */
-export const months = [
-  'Annual mean',
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
+export { months } from '../climate.mjs'
 
 /** Series colours, in series order (place-major, then scenario). */
 export const palette = [

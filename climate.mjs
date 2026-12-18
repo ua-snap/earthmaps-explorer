@@ -13,6 +13,23 @@ export const variables = {
   siconc: ['Sea ice concentration', '%'],
 }
 
+/** Index 0 is the annual mean (selection.month === 0); 1–12 are calendar months. */
+export const months = [
+  'Annual mean',
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
+
 export const models = ['Ensemble', 'GFDL-ESM4', 'MIROC6', 'EC-Earth3-Veg', 'CESM2', 'MRI-ESM2-0']
 
 export const scenarios = ['historical', 'ssp126', 'ssp245', 'ssp370', 'ssp585']

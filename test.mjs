@@ -242,3 +242,37 @@ test('test and playground layers are flagged and left out of the prompt index', 
     shown.map((e) => e.id),
   )
 })
+
+test('summaries: numbers computed in code, Claude wording accepted only with those numbers', async () => {
+  const { summaryFacts, summaryText, checkedSummary } = await import('./summary.mjs')
+  const p = { ...initial, start: 2030, end: 2037, month: 7 } // 8 years: compare 2-year windows
+  const rows = [
+    { place: 'Fairbanks', scenario: 'ssp585', values: [14, 14.2, 14.4, 14.6, 14.8, 15, 15.2, 15.44] },
+    { place: '64.6830,-148.5380', scenario: 'ssp585', values: [10, 10, null, 10, 10, 10, 10.02, 10] },
+  ]
+  const facts = summaryFacts(rows, p)
+  const [rising, flat] = facts.series
+
+  assert.equal(facts.measure, 'July mean air temperature')
+  assert.deepEqual(rising.early, { years: '2030–2031', average: '14.1 °C' })
+  assert.deepEqual(rising.late, { years: '2036–2037', average: '15.3 °C' })
+  assert.equal(rising.change, '+1.2 °C') // 15.3 - 14.1, from the averages as shown
+  assert.equal(rising.trendPerDecade, null) // fewer than 10 years
+  assert.deepEqual(rising.highest, { year: 2037, value: '15.4 °C' })
+  assert.equal(flat.direction, 'flat')
+
+  const text = summaryText(facts)
+  assert.match(text, /^In Fairbanks under SSP585, July mean air temperature is projected to rise by 1\.2 °C/)
+  assert.match(
+    text,
+    /At 64\.683°N 148\.538°W under SSP585, July mean air temperature is projected to stay near 10\.0 °C/,
+  )
+  assert.match(text, /Over 2030–2037, the average is Fairbanks 14\.7 °C and 64\.683°N 148\.538°W 10\.0 °C\./)
+
+  const good = 'Fairbanks warms by 1.2 °C under SSP585, from 14.1 °C in 2030–2031 to 15.3 °C in 2036–2037.'
+  assert.equal(checkedSummary(good, facts), good)
+  assert.equal(checkedSummary('Fairbanks warms by about 1 °C by 2037.', facts), null) // "1" is not a computed number
+  assert.equal(checkedSummary('Fairbanks may warm 3.5 °C by 2100.', facts), null)
+  assert.equal(checkedSummary('**Fairbanks** warms by 1.2 °C.', facts), null) // markdown
+  assert.equal(checkedSummary('', facts), null)
+})
