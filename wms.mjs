@@ -331,6 +331,18 @@ export async function getCatalog() {
   return current || loading
 }
 
+/**
+ * Work-in-progress layers, hidden from search and from Claude unless asked for:
+ * GeoServer's playground workspace, and "test", "testing" or "tmp" as a whole
+ * word in the name or title (so "annual_mean_temp" is not caught).
+ */
+export function isExperimental(entry) {
+  return (
+    entry.name.startsWith('playground:') ||
+    /(^|[^a-z0-9])(test|testing|tmp)([^a-z0-9]|$)/i.test(entry.name + ' ' + entry.title)
+  )
+}
+
 /** Shape sent to the browser. */
 export function publicCatalog(catalog) {
   return {
@@ -342,6 +354,7 @@ export function publicCatalog(catalog) {
     // The browser doesn't need WCPS expressions or CRS lists.
     layers: catalog.layers.map(({ crs, ...entry }) => ({
       ...entry,
+      experimental: isExperimental(entry),
       styles: entry.styles.map(({ wcps, ...style }) => ({
         ...style,
         pointValues: Boolean(wcps) || entry.source !== 'rasdaman',
@@ -396,9 +409,10 @@ export function validateLayers(layers, catalog) {
 // Compact index for Claude's system prompt
 // ---------------------------------------------------------------------------
 
-/** One line per layer: id, title, then its styles or dimension values. */
+/** One line per layer (experimental ones left out): id, title, then its styles or dimension values. */
 export function promptIndex(catalog) {
   return catalog.layers
+    .filter((entry) => !isExperimental(entry))
     .map((entry) => {
       let line = entry.id + ' | ' + entry.title
       if (entry.source === 'rasdaman') {

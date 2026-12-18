@@ -2,7 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { initial, series, validate, messages, pointPlace, parsePointPlace, placeLabel } from './climate.mjs'
-import { parseCapabilities, validateLayers, promptIndex, coverageDetails, applyCoverageDetails } from './wms.mjs'
+import {
+  parseCapabilities,
+  validateLayers,
+  promptIndex,
+  coverageDetails,
+  applyCoverageDetails,
+  isExperimental,
+} from './wms.mjs'
 import { checkPoint, nearestPlace } from './point.mjs'
 
 const loadData = (name) => JSON.parse(readFileSync('data/' + name + '.json'))
@@ -209,5 +216,29 @@ test('Zeus titles and units come from DescribeCoverage metadata', () => {
       ['Daily maximum temperature (patch31d)', '°C'],
       ['Piak collab', undefined], // no metadata: the name, tidied
     ],
+  )
+})
+
+test('test and playground layers are flagged and left out of the prompt index', () => {
+  const entry = (name, title = name) => ({ id: 'geoserver:' + name, name, title, styles: [], dims: [] })
+  const hidden = [
+    entry('playground:fire_points', 'fires'),
+    entry('test_places_over_data', 'Test Layer Composition'),
+    entry('all_boundaries:Testing', 'new_all_areas'),
+    entry('all_boundaries:all_areas_temp', '(Temporary) All Areas with HUC12s for Testing'),
+    entry('environmental_hazard_index_test', 'Environmental Hazard Index (TEST: not final)'),
+  ]
+  const shown = [
+    entry('annual_mean_temp', 'Mean Annual Temperature'),
+    entry('alaska_wildfires:latest_fires', 'Latest fires'),
+    entry('contest_areas', 'Contested areas'),
+  ]
+  assert.deepEqual(hidden.filter(isExperimental), hidden)
+  assert.deepEqual(shown.filter(isExperimental), [])
+
+  const index = promptIndex({ layers: [...hidden, ...shown] })
+  assert.deepEqual(
+    index.split('\n').map((line) => line.split(' | ')[0]),
+    shown.map((e) => e.id),
   )
 })

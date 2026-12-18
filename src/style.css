@@ -591,7 +591,7 @@ button.icon {
   height: 14px;
   border: 1px solid #ccc;
 }
-.layer-search input {
+.layer-search > input {
   width: 100%;
 }
 .layer-search ul {
@@ -619,6 +619,28 @@ button.icon {
   display: block;
   font-weight: 400;
   overflow-wrap: anywhere;
+}
+/* Marks a test or playground layer (hidden from search by default). */
+.tag {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0 0.35rem;
+  border-radius: var(--radius);
+  background: #fff5d9;
+  color: #7a5600;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  vertical-align: 0.1em;
+}
+.show-all {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
 /* ---- Sources, site footer, Leaflet ---- */

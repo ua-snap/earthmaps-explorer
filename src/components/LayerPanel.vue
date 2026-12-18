@@ -4,7 +4,7 @@
   map (ClimateMap) draws whatever is in it.
 -->
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { searchCatalog } from '../wms.js'
 
 const layers = defineModel('layers', { required: true })
@@ -17,7 +17,24 @@ const props = defineProps({
 const query = ref('')
 const message = ref('')
 
-const results = computed(() => (props.catalog ? searchCatalog(props.catalog, query.value) : []))
+// Test and playground layers stay out of search unless asked for; the choice is remembered.
+const SHOW_ALL_KEY = 'earthmaps-explorer:show-experimental-layers'
+const showAll = ref(localStorage.getItem(SHOW_ALL_KEY) === '1')
+watch(showAll, (value) => localStorage.setItem(SHOW_ALL_KEY, value ? '1' : '0'))
+
+const experimentalCount = computed(() => props.catalog?.layers.filter((entry) => entry.experimental).length ?? 0)
+const searchableCount = computed(
+  () => (props.catalog?.layers.length ?? 0) - (showAll.value ? 0 : experimentalCount.value),
+)
+const results = computed(() =>
+  props.catalog ? searchCatalog(props.catalog, query.value, { includeExperimental: showAll.value }) : [],
+)
+// How many hidden test layers the current search would find, to say so when it finds nothing else.
+const hiddenMatches = computed(() =>
+  props.catalog && !showAll.value && !results.value.length
+    ? searchCatalog(props.catalog, query.value, { includeExperimental: true }).length
+    : 0,
+)
 const full = computed(() => props.catalog && layers.value.length >= props.catalog.maxLayers)
 
 const entryOf = (layer) => props.catalog?.byId.get(layer.id)
@@ -74,7 +91,10 @@ function remove(index) {
     <ol v-if="layers.length" class="layer-list">
       <li v-for="(layer, i) in layers" :key="layer.id">
         <div class="layer-head">
-          <strong>{{ entryOf(layer)?.title || layer.id }}</strong>
+          <strong
+            >{{ entryOf(layer)?.title || layer.id }}
+            <span v-if="entryOf(layer)?.experimental" class="tag">Test</span></strong
+          >
           <small v-if="entryOf(layer)">{{ sourceLabel(entryOf(layer)) }}</small>
           <button class="icon" :aria-label="'Remove ' + layer.id" @click="remove(i)">×</button>
         </div>
@@ -123,17 +143,25 @@ function remove(index) {
       <input
         v-model="query"
         :disabled="full"
-        :placeholder="full ? 'Layer limit reached' : `Search ${catalog.layers.length} WMS layers…`"
+        :placeholder="full ? 'Layer limit reached' : `Search ${searchableCount} WMS layers…`"
         aria-label="Search WMS layers"
       />
       <ul v-if="results.length">
         <li v-for="entry in results" :key="entry.id">
           <button @click="add(entry)">
-            {{ entry.title }} <small>{{ sourceLabel(entry) }} · {{ entry.name }}</small>
+            {{ entry.title }} <span v-if="entry.experimental" class="tag">Test</span>
+            <small>{{ sourceLabel(entry) }} · {{ entry.name }}</small>
           </button>
         </li>
       </ul>
+      <small v-else-if="hiddenMatches" class="note">
+        Only test or playground layers match. Tick the box below to include them.
+      </small>
       <small v-else-if="query.trim()" class="note">No matching layers.</small>
+      <label v-if="experimentalCount" class="show-all">
+        <input type="checkbox" v-model="showAll" />
+        Include {{ experimentalCount }} test and playground layers
+      </label>
     </div>
     <p v-if="message" class="note">{{ message }}</p>
   </section>

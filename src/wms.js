@@ -46,12 +46,16 @@ export function createWmsLayer(layer, entry, catalog) {
   return L.tileLayer.wms(catalog.sources[entry.source].url, wmsOptions(layer, entry))
 }
 
-/** Simple search: every word must appear in the id, title or abstract. */
-export function searchCatalog(catalog, query, limit = 12) {
+/**
+ * Simple search: every word must appear in the id, title or abstract.
+ * Test and playground layers are skipped unless `includeExperimental`.
+ */
+export function searchCatalog(catalog, query, { includeExperimental = false, limit = 12 } = {}) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return []
   return catalog.layers
     .filter((entry) => {
+      if (entry.experimental && !includeExperimental) return false
       const haystack = (entry.id + ' ' + entry.title + ' ' + entry.abstract).toLowerCase()
       return words.every((word) => haystack.includes(word))
     })
