@@ -42,6 +42,7 @@ const busy = ref(false)
 const error = ref('')
 const selection = ref(structuredClone(initial))
 const surface = ref()
+const mapYear = ref(initial.end) // the map's slider year, also marked on the chart
 const wire = ref([]) // raw A2UI messages, shown in the "Inspect" panel
 
 /** The selection actually shown (may differ from `selection` while editing). */
@@ -126,12 +127,17 @@ async function load(text = '', saved = false) {
 function panelProps(panel) {
   const props = { rows: panel.rows, selection: shown.value }
   if (panel.name === 'ClimateMap') {
+    props.year = mapYear.value
+    props['onUpdate:year'] = (year) => (mapYear.value = year)
     props.layers = selection.value.layers
     props['onUpdate:layers'] = (layers) => (selection.value.layers = layers)
     props.busy = busy.value
     props.onAddPoint = addPoint
   } else {
     props.years = years.value
+  }
+  if (panel.name === 'TrendChart' && surface.value.panels.some((p) => p.name === 'ClimateMap')) {
+    props.year = mapYear.value // only meaningful while the map (and its slider) is shown
   }
   return props
 }

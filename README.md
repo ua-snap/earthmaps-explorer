@@ -42,6 +42,8 @@ With the Ensemble model, the chart shades the range across the individual CMIP6 
 
 Each view opens with a plain-language summary (summary.mjs). All of its numbers are computed in code: for each series, the averages of the first and last quarter of the period (1 to 10 years each), the change between those averages as shown, the trend per decade (series of 10 years or more), the highest and lowest years, and the period averages. A template sentence built from these facts appears immediately. The browser then sends the summary's id to POST /summary, and the server asks Claude to reword the stored facts, with the user's question if there was one. Claude never sees anything the browser sends back. Claude's text replaces the template only if every number in it appears in the facts and it has no markdown; otherwise, or if Claude is unavailable, the template stays. A newer view stops an unfinished rewording. The wording is not checked beyond its numbers.
 
+The play button next to the map's year slider steps through the selected years, one every 0.8 s, and stops at the end; dragging the slider pauses it. The markers, the clicked-point panel and a dashed line on the chart follow the slider year. WMS time dimensions don't fit the slider: the only GeoServer layer with one is a 2015 monthly climatology. On Zeus, time lives in the styles instead: many layers have sibling styles for different eras (for example historical 1980–2009, mid-century 2040–2069, late-century 2070–2099). The catalog marks a style as an era when it states its years, in its name ("magt1m_2040_2069") or text ("2040-2069"), and another style of the same family does too. The family is the style name without era words. That gives 12 layers. Their layer card has "Match the year slider", on by default: when the slider enters another era's years, the layer switches to that era's style. Between eras it keeps the current one. Choosing a style by hand turns following off for that layer. Styles that name an era without stating its years ("Mid-Century Summer Days") are not switched, rather than guessing their years.
+
 Clicking the map explores that point (point.mjs, POST /point): the selected variable's yearly CMIP6 series from the EarthMaps point API for the grid cell containing the point, the nearest community, and each active layer's value. GeoServer values come from WMS GetFeatureInfo. Zeus has no GetFeatureInfo, so the server runs the style's own WCPS expression (the one that draws the map) sliced at the point through WCS ProcessCoverages; the 20 Zeus styles without a WCPS expression show no point value. Point values are re-read when layers or styles change. "Add this point to the comparison" adds the clicked point as a place, stored in the selection as a "lat,lon" string with 4 decimals (for example "64.6830,-148.5380") and shown as "64.683°N 148.538°W". Points count toward the three-place limit, and Claude keeps them in follow-ups.
 
 Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). WMS services https://gs.earthmaps.io/geoserver/wms and https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © OpenStreetMap contributors, via SNAP's GeoServer (atlas_mapproxy:alaska_osm).
@@ -58,7 +60,7 @@ Project layout:
 
     server.mjs        Local HTTP server: /ask (Claude + EarthMaps), /point, /wms/catalog, static dist/
     climate.mjs       Shared rules: options, validate(), series(), A2UI messages()
-    wms.mjs           WMS layer catalog (GeoServer + Rasdaman) and layer validation
+    wms.mjs           WMS layer catalog (GeoServer + Rasdaman), era styles and layer validation
     point.mjs         Values at a clicked point (EarthMaps, GetFeatureInfo, WCPS)
     summary.mjs       Plain-language summary: computed facts, template text, checks on Claude's wording
     test.mjs          node:test unit tests
@@ -68,6 +70,7 @@ Project layout:
     src/a2ui.js       Validates and unpacks the server's A2UI messages
     src/constants.js  Month names, palette, panel titles
     src/wms.js        Loads the catalog in the browser, builds Leaflet WMS layers
+    src/eras.js       Picks the era style matching the map's year slider
     src/map/alaska.js EPSG:3338 CRS (Proj4Leaflet) and basemap
     src/components/   TrendChart, ClimateMap, PointPanel, LayerPanel, DataTable, ManualControls
     src/style.css     Styles

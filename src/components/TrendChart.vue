@@ -9,6 +9,7 @@ const props = defineProps({
   rows: { type: Array, required: true },
   selection: { type: Object, required: true },
   years: { type: Array, required: true },
+  year: { type: Number, default: null }, // the map's slider year, marked with a line
 })
 
 // Canvas text doesn't inherit CSS fonts; match the page's Lexend.
@@ -76,8 +77,28 @@ function tooltipLabel(item) {
   return text
 }
 
+/** Draws a dashed vertical line at the slider year, behind the tooltip. */
+const yearLine = {
+  id: 'yearLine',
+  afterDatasetsDraw({ ctx, chartArea, scales }) {
+    const index = props.years.indexOf(props.year)
+    if (index < 0) return
+    const x = scales.x.getPixelForValue(index)
+    ctx.save()
+    ctx.strokeStyle = '#6e2ff5'
+    ctx.lineWidth = 1.5
+    ctx.setLineDash([4, 4])
+    ctx.beginPath()
+    ctx.moveTo(x, chartArea.top)
+    ctx.lineTo(x, chartArea.bottom)
+    ctx.stroke()
+    ctx.restore()
+  },
+}
+
 onMounted(() => {
   chart = new Chart(canvas.value, {
+    plugins: [yearLine],
     type: 'line',
     data: { labels: [...props.years], datasets: datasets() },
     options: {
@@ -109,6 +130,12 @@ watch(
     chart.options.scales.y.title.text = unitLabel(props.selection)
     chart.update()
   },
+)
+
+// The slider moved: only the year line changes, so just redraw.
+watch(
+  () => props.year,
+  () => chart.draw(),
 )
 
 onBeforeUnmount(() => chart.destroy())

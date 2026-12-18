@@ -13,6 +13,7 @@ import { placeCoords, placeLabel, displayUnit, formatValue } from '../../climate
 import { palette } from '../constants.js'
 import { crs, basemapLayer } from '../map/alaska.js'
 import { loadCatalog, createWmsLayer, wmsOptions } from '../wms.js'
+import { eraStyleFor } from '../eras.js'
 import LayerPanel from './LayerPanel.vue'
 import PointPanel from './PointPanel.vue'
 
@@ -26,17 +27,21 @@ defineEmits(['add-point'])
 const layers = defineModel('layers', { type: Array, default: () => [] })
 
 const SLIDER_DEBOUNCE_MS = 400
+const PLAY_STEP_MS = 800 // one year per step while playing
 const FIT_PADDING = [65, 55] // px kept clear around the communities (x, y)
 const FIT_MAX_ZOOM = 4
 const START_ZOOM_OFFSET = -1 // open one level wider than the tight fit, to show more of Alaska
 
 const mapElement = ref()
-const year = ref(props.selection.end)
+// The year on the slider; shared with the page so the chart can mark it too.
+const year = defineModel('year', { type: Number, required: true })
 const basemapStatus = ref('')
 const catalog = ref(null)
 const catalogError = ref('')
 const layerStatus = reactive({}) // layer id -> loading/error text
 const point = ref(null) // {lat, lon, loading, error, data} for the clicked point
+const pinned = reactive(new Set()) // ids of era layers that should not follow the slider
+const playing = ref(false)
 
 let map, markers, resizeObserver, pointMarker
 const drawn = new Map() // layer id -> {leaflet, paramsKey}
@@ -189,11 +194,50 @@ watch(
   { deep: true },
 )
 
+// ---------------------------------------------------------------------------
+// Time: era layers follow the slider; Play steps through the years
+// ---------------------------------------------------------------------------
+
+/** Switch each following era layer to the style whose years include the slider year. */
+function matchEras() {
+  if (!catalog.value) return
+  for (const layer of layers.value) {
+    if (pinned.has(layer.id)) continue
+    const style = eraStyleFor(catalog.value.byId.get(layer.id), layer.style, year.value)
+    if (style && style !== layer.style) layer.style = style
+  }
+}
+
+function toggleFollow(id) {
+  if (pinned.has(id)) {
+    pinned.delete(id)
+    matchEras()
+  } else {
+    pinned.add(id)
+  }
+}
+
+let playTimer
+function play() {
+  if (year.value >= props.selection.end) year.value = props.selection.start // replay from the start
+  playing.value = true
+  playTimer = setInterval(() => {
+    if (year.value >= props.selection.end) stop()
+    else year.value++
+  }, PLAY_STEP_MS)
+}
+
+function stop() {
+  playing.value = false
+  clearInterval(playTimer)
+}
+
 // A new view arrived. The map stays mounted, so zoom, layers and the clicked
 // point survive; refresh what depends on the selection.
 watch(
   () => [props.selection, props.rows],
   () => {
+    stop()
     const { start, end } = props.selection
     if (year.value < start || year.value > end) year.value = end // keep the year if still in range
     drawMarkers()
@@ -228,22 +272,33 @@ onMounted(() => {
   loadCatalog().then(
     (data) => {
       catalog.value = data
+      matchEras()
       syncWmsLayers()
     },
     (e) => (catalogError.value = e.message),
   )
 })
 
-watch(layers, syncWmsLayers, { deep: true })
+watch(
+  layers,
+  () => {
+    matchEras() // a newly added era layer starts at the slider's era
+    syncWmsLayers()
+  },
+  { deep: true },
+)
 
-// Debounce the slider so dragging doesn't redraw on every step.
+// While playing, redraw the markers every step; while dragging, debounce.
 let sliderTimer
 watch(year, () => {
+  matchEras()
   clearTimeout(sliderTimer)
-  sliderTimer = setTimeout(drawMarkers, SLIDER_DEBOUNCE_MS)
+  if (playing.value) drawMarkers()
+  else sliderTimer = setTimeout(drawMarkers, SLIDER_DEBOUNCE_MS)
 })
 
 onBeforeUnmount(() => {
+  stop()
   clearTimeout(sliderTimer)
   clearTimeout(pointTimer)
   resizeObserver.disconnect()
@@ -256,8 +311,23 @@ onBeforeUnmount(() => {
     <div class="map-main">
       <div class="map" ref="mapElement"></div>
       <div class="maptools">
+        <button
+          class="play"
+          :aria-label="playing ? 'Pause' : 'Play through the years'"
+          :aria-pressed="playing"
+          @click="playing ? stop() : play()"
+        >
+          <span aria-hidden="true">{{ playing ? '❚❚' : '▶' }}</span>
+        </button>
         <strong>{{ year }}</strong>
-        <input aria-label="Map year" type="range" v-model.number="year" :min="selection.start" :max="selection.end" />
+        <input
+          aria-label="Map year"
+          type="range"
+          v-model.number="year"
+          :min="selection.start"
+          :max="selection.end"
+          @input="stop"
+        />
         <small>{{ basemapStatus }}</small>
       </div>
     </div>
@@ -271,7 +341,15 @@ onBeforeUnmount(() => {
         @close="clearPoint"
         @add-point="(lat, lon) => $emit('add-point', lat, lon)"
       />
-      <LayerPanel v-model:layers="layers" :catalog="catalog" :catalog-error="catalogError" :status="layerStatus" />
+      <LayerPanel
+        v-model:layers="layers"
+        :catalog="catalog"
+        :catalog-error="catalogError"
+        :status="layerStatus"
+        :pinned="pinned"
+        @toggle-follow="toggleFollow"
+        @pick-style="(id) => pinned.add(id)"
+      />
     </aside>
   </div>
 </template>

@@ -348,3 +348,29 @@ test('units and change from the 1981–2010 baseline', async () => {
     /projected to average \+5\.4 °F in 2050 and \+5\.4 °F in 2050 compared with its 1981–2010 average of 53\.6 °F/,
   )
 })
+
+test('era styles: siblings found from stated years, and the slider year picks one', async () => {
+  const { eraStyles } = await import('./wms.mjs')
+  const { eraStyleFor } = await import('./src/eras.js')
+  const style = (name, description = '') => ({ name, title: name, description })
+  const styles = [
+    style('ardac_freezing_index_historical_era', 'Historical 1980-2009 Freezing Index'),
+    style('ardac_freezing_index_midcentury_era', 'Mid-Century 2040-2069 Freezing Index'),
+    style('ardac_freezing_index_latecentury_era', 'Late-Century 2070-2099 Freezing Index'),
+    style('magt1m_2021_2039'), // years in the name, but no sibling: not an era style
+    style('ardac_indicator_su_midcentury_era', 'Mid-Century Summer Days'), // no stated years
+  ]
+  const eras = eraStyles(styles)
+  assert.deepEqual(
+    Object.keys(eras),
+    styles.slice(0, 3).map((s) => s.name),
+  )
+  assert.deepEqual(eras.ardac_freezing_index_midcentury_era, { years: [2040, 2069], family: 'ardac_freezing_index' })
+
+  const entry = { styles: styles.map((s) => ({ ...s, ...(eras[s.name] && { era: eras[s.name] }) })) }
+  const pick = (current, year) => eraStyleFor(entry, current, year)
+  assert.equal(pick('ardac_freezing_index_historical_era', 2045), 'ardac_freezing_index_midcentury_era')
+  assert.equal(pick('ardac_freezing_index_historical_era', 2005), 'ardac_freezing_index_historical_era')
+  assert.equal(pick('ardac_freezing_index_historical_era', 2030), null) // between eras: keep the current style
+  assert.equal(pick('ardac_indicator_su_midcentury_era', 2045), null) // not an era style
+})

@@ -12,7 +12,10 @@ const props = defineProps({
   catalog: Object, // from loadCatalog(); null while loading
   catalogError: String,
   status: { type: Object, required: true }, // layer id -> loading/error text
+  pinned: { type: Set, required: true }, // era layers that don't follow the year slider
 })
+// toggle-follow: the checkbox; pick-style: the user chose a style, which stops that layer following the slider.
+defineEmits(['toggle-follow', 'pick-style'])
 
 const query = ref('')
 const message = ref('')
@@ -102,11 +105,16 @@ function remove(index) {
         <template v-if="entryOf(layer)">
           <label v-if="entryOf(layer).styles.length > 1">
             Style
-            <select v-model="layer.style">
+            <select v-model="layer.style" @change="$emit('pick-style', layer.id)">
               <option v-for="s in entryOf(layer).styles" :key="s.name" :value="s.name">{{ styleLabel(s) }}</option>
             </select>
           </label>
           <small v-else-if="styleOf(layer)?.description" class="note">{{ styleOf(layer).description }}</small>
+          <label v-if="styleOf(layer)?.era" class="follow">
+            <input type="checkbox" :checked="!pinned.has(layer.id)" @change="$emit('toggle-follow', layer.id)" />
+            Match the year slider
+            <small>showing {{ styleOf(layer).era.years.join('–') }}</small>
+          </label>
 
           <label v-for="dim in entryOf(layer).dims" :key="dim.name">
             {{ dim.name }}

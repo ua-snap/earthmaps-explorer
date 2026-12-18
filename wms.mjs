@@ -343,6 +343,56 @@ export function isExperimental(entry) {
   )
 }
 
+// ---------------------------------------------------------------------------
+// Era styles: Zeus styles that show one period of a layer (e.g. 2040–2069)
+// ---------------------------------------------------------------------------
+
+// Words that name an era in a style name; removing them leaves the style's family.
+const ERA_WORDS = new Set([
+  'historical',
+  'early',
+  'mid',
+  'late',
+  'earlycentury',
+  'nearcentury',
+  'midcentury',
+  'latecentury',
+  'future',
+  'projected',
+  'era',
+])
+
+/** [from, to] when a style states its years, in its name ("_2040_2069") or text ("2040-2069"). */
+function styleYears(style) {
+  const match =
+    /(?:^|_)((?:19|20)\d\d)_((?:19|20|21)\d\d)(?:_|$)/.exec(style.name) ||
+    /\b((?:19|20)\d\d)\s*[-–]\s*((?:19|20|21)\d\d)\b/.exec(style.title + ' ' + style.description)
+  const years = match && [Number(match[1]), Number(match[2])]
+  return years && years[0] < years[1] ? years : null
+}
+
+/** Style name without era words or years: "ardac_freezing_index_midcentury_era" -> "ardac_freezing_index". */
+const styleFamily = (name) =>
+  name
+    .split('_')
+    .filter((token) => !ERA_WORDS.has(token.toLowerCase()) && !/^(19|20|21)\d\d$/.test(token))
+    .join('_')
+
+/**
+ * Era info per style name, for styles with stated years that have at least one
+ * sibling era in the same layer: {name: {years, family}}. The map switches
+ * between siblings as its year slider moves.
+ */
+export function eraStyles(styles) {
+  const dated = styles
+    .map((style) => ({ name: style.name, years: styleYears(style), family: styleFamily(style.name) }))
+    .filter((style) => style.years)
+  const families = Map.groupBy(dated, (style) => style.family)
+  return Object.fromEntries(
+    dated.filter((style) => families.get(style.family).length > 1).map(({ name, ...era }) => [name, era]),
+  )
+}
+
 /** Shape sent to the browser. */
 export function publicCatalog(catalog) {
   return {
@@ -352,14 +402,18 @@ export function publicCatalog(catalog) {
     fetchedAt: catalog.fetchedAt,
     errors: catalog.errors,
     // The browser doesn't need WCPS expressions or CRS lists.
-    layers: catalog.layers.map(({ crs, ...entry }) => ({
-      ...entry,
-      experimental: isExperimental(entry),
-      styles: entry.styles.map(({ wcps, ...style }) => ({
-        ...style,
-        pointValues: Boolean(wcps) || entry.source !== 'rasdaman',
-      })),
-    })),
+    layers: catalog.layers.map(({ crs, ...entry }) => {
+      const eras = eraStyles(entry.styles)
+      return {
+        ...entry,
+        experimental: isExperimental(entry),
+        styles: entry.styles.map(({ wcps, ...style }) => ({
+          ...style,
+          pointValues: Boolean(wcps) || entry.source !== 'rasdaman',
+          ...(eras[style.name] && { era: eras[style.name] }),
+        })),
+      }
+    }),
   }
 }
 
