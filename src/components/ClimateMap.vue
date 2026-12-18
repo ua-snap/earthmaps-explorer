@@ -22,6 +22,14 @@ const RASTER_BOUNDS = [
 ]
 const SLIDER_DEBOUNCE_MS = 400
 
+// Stadia Maps "Alidade Smooth": a light, low-contrast basemap. Stadia serves it
+// without an API key to pages on localhost/127.0.0.1; any other host needs the
+// domain registered (or an API key) at https://client.stadiamaps.com/.
+// ({r} requests @2x tiles on high-DPI screens.)
+const BASEMAP_URL = 'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png'
+const BASEMAP_ATTRIBUTION =
+  '© <a href="https://stadiamaps.com/">Stadia Maps</a> © <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+
 const mapElement = ref()
 const year = ref(props.selection.end)
 const showRaster = ref(!!props.selection.overlay)
@@ -100,10 +108,7 @@ onMounted(() => {
     style: { fillColor: '#f6f6ed', color: '#97b4b3', weight: 1, fillOpacity: 1 },
   }).addTo(map)
 
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png', {
-    attribution: '© OpenStreetMap contributors © CARTO',
-    maxZoom: 15,
-  })
+  L.tileLayer(BASEMAP_URL, { attribution: BASEMAP_ATTRIBUTION, maxZoom: 15 })
     .on('tileload', () => outline.remove())
     .on('tileerror', () => (basemapStatus.value = 'Some map tiles unavailable'))
     .addTo(map)

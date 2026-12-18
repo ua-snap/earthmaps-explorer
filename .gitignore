@@ -30,5 +30,4 @@ Thumbs.db
 # Claude Code local settings
 .claude/settings.local.json
 
-# Note: dist/ is intentionally tracked. The README promises a prebuilt app
-# that runs with `node server.mjs` and no npm install.
+dist/

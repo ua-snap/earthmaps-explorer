@@ -16,7 +16,7 @@ For natural language install Claude Code per https://code.claude.com/docs/en/ove
     claude auth status
     claude -p "Reply with OK"
 
-Use the same terminal environment to launch Node. Set CLAUDE_BIN to the absolute CLI path if needed. This uses print mode, disables built-in tools, supplies an empty strict MCP config and disables session persistence. It removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from the child environment to favor CLI login. Your CLI account, provider configuration, plan, usage limits and organization policies apply. A Claude web login alone does not install or authenticate the CLI. No credentials are entered into Vue. Questions and current selections go to Claude. EarthMaps and Zeus receive fixed data requests. CARTO/OSM supplies the basemap. No MCP server or production changes required.
+Use the same terminal environment to launch Node. Set CLAUDE_BIN to the absolute CLI path if needed. This uses print mode, disables built-in tools, supplies an empty strict MCP config and disables session persistence. It removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN from the child environment to favor CLI login. Your CLI account, provider configuration, plan, usage limits and organization policies apply. A Claude web login alone does not install or authenticate the CLI. No credentials are entered into Vue. Questions and current selections go to Claude. EarthMaps and Zeus receive fixed data requests. Stadia Maps (OpenMapTiles/OpenStreetMap) supplies the basemap, keyless on localhost only. No MCP server or production changes required.
 
 ## Five-minute demo
 
@@ -34,7 +34,7 @@ The monthly CMIP6 EarthMaps endpoint supports the variables, models and scenario
 
 The optional Zeus WMS overlay is a distinct downscaled 7ModelAvg precipitation raster on day one of the chosen month (July in annual mode). Its scenario selector uses the selected scenarios. It uses the server default style, with no calibrated legend. Do not interpret colors quantitatively. The client requests a fixed EPSG:3857 image via raster.mjs. Layer names and time coordinates were checked against partial GetCapabilities output, but GetMap timed out during development. Verify image, reprojection and default styling from your network before presenting. If the server requires a published style or native CRS, adapt raster.mjs and the corresponding map bounds. The point symbols are EarthMaps series and work separately.
 
-Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). Raster service https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © OpenStreetMap contributors © CARTO.
+Sources: https://earthmaps.io/cmip6/ and https://earthmaps.io/places/ and https://earthmaps.io/cmip6_downscaled/ (SNAP, University of Alaska Fairbanks, CC BY 4.0 unless otherwise specified). Raster service https://zeus.snap.uaf.edu/rasdaman/ows . Fallback Alaska outline from https://github.com/PublicaMundi/MappingAPI/blob/master/data/geojson/us-states.json . Basemap © Stadia Maps © OpenMapTiles © OpenStreetMap contributors (https://stadiamaps.com/). CARTO's basemaps were dropped because they now require an API key.
 
 ## Develop
 

@@ -4,7 +4,7 @@
   "description": "",
   "scripts": {
     "build": "vite build",
-    "start": "node server.mjs",
+    "dev": "node server.mjs",
     "test": "node --test test.mjs",
     "format": "prettier --write ."
   },
